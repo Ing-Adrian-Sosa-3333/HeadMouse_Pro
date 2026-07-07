@@ -7,5 +7,16 @@
 
 <img width="1600" height="800" alt="Sistema de asistencia manos libres para el control del cursor en ordenadores" src="https://github.com/user-attachments/assets/b7e92c67-ea46-4f3f-af6e-5c174907296e" />
 
+# Rangos de movimiento expresivos eje superior
+
+<img width="1484" height="1060" alt="Rangos de movimiento expresivos eje superior" src="https://github.com/user-attachments/assets/28cff551-ab0f-4e2e-acd7-9a0e82fa03b2" />
+
+# Flexión y Extensión
+
+<img width="1448" height="1086" alt="Flexión y Extensión" src="https://github.com/user-attachments/assets/32767587-1d9b-4509-95fc-637e9634d417" />
+
+
+
+
 
 
