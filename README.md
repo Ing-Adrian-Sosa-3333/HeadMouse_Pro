@@ -1,7 +1,7 @@
-# HeadMoxAir
+# HeadMouse Pro
 "Diseño e implementación de un sistema de asistencia manos libres para la interacción con ordenadores mediante el control del cursor para personas con discapacidad motriz registradas en la SENADIS hasta el año 2026"
 
-# Diseño Preliminar del Dispositivo - HeadMoxAir
+# Diseño Preliminar del Dispositivo - HeadMouse Pro
 
 <img width="1536" height="1024" alt="HeadMoxAir" src="https://github.com/user-attachments/assets/4de0b0ed-2bc5-42a0-be01-b8a76eae181d" />
 
