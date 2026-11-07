@@ -3,7 +3,8 @@
 
 # Diseño Preliminar del Dispositivo - HeadMouse Pro
 
-<img width="1536" height="1024" alt="HeadMoxAir" src="https://github.com/user-attachments/assets/4de0b0ed-2bc5-42a0-be01-b8a76eae181d" />
+<img width="1339" height="1175" alt="diadema impresa en 3d" src="https://github.com/user-attachments/assets/4a4e1138-d729-4533-832e-051c856dbec1" />
+
 
 <img width="998" height="606" alt="Dibujo Técnico - HeadMoxAir" src="https://github.com/user-attachments/assets/65023564-ad92-4f2a-b47f-bee6778e4720" />
 
