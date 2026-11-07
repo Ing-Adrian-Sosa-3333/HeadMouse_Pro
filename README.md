@@ -14,7 +14,7 @@
 
 # ¿Cómo se debe de usar?
 
-<img width="1600" height="800" alt="Sistema de asistencia manos libres para el control del cursor en ordenadores" src="https://github.com/user-attachments/assets/b7e92c67-ea46-4f3f-af6e-5c174907296e" />
+<img width="1672" height="941" alt="Sistema de Asistencia Manos Libres para el control del cursor en ordenadores (1)" src="https://github.com/user-attachments/assets/2303e119-4a9b-4433-a38f-49b03e143bae" />
 
 # Rangos de movimiento expresivos eje superior
 
