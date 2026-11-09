@@ -1,4 +1,4 @@
-# HeadMouse Pro
+<img width="1448" height="1086" alt="flexión y extensión cervical" src="https://github.com/user-attachments/assets/6cc471e1-e4c9-4726-890b-2befaef08c74" /># HeadMouse Pro
 "Diseño e implementación de un sistema de asistencia manos libres para la interacción con ordenadores mediante el control del cursor para personas con discapacidad motriz registradas en la SENADIS hasta el año 2026"
 
 # Diseño Preliminar del Dispositivo - HeadMouse Pro
@@ -16,14 +16,15 @@
 
 <img width="1672" height="941" alt="Sistema de Asistencia Manos Libres para el control del cursor en ordenadores (1)" src="https://github.com/user-attachments/assets/2303e119-4a9b-4433-a38f-49b03e143bae" />
 
-# Rangos de movimiento de Izquierda y Derecha
+# Rangos de movimientos de Izquierda y Derecha
 
 <img width="1774" height="887" alt="Inclinación Lateral Izquierdo y Derecho" src="https://github.com/user-attachments/assets/c2f50c1e-17e6-4076-8a68-be755c3a3445" />
 
 
-# Flexión y Extensión
+# Rangos de movimientos de Izquierda y Derecha
 
-<img width="1448" height="1086" alt="Flexión y Extensión" src="https://github.com/user-attachments/assets/32767587-1d9b-4509-95fc-637e9634d417" />
+<img width="1448" height="1086" alt="flexión y extensión cervical" src="https://github.com/user-attachments/assets/de452db6-1057-4259-a363-603930adcedc" />
+
 
 
 
