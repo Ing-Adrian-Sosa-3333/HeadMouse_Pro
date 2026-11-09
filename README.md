@@ -21,7 +21,7 @@
 <img width="1774" height="887" alt="Inclinación Lateral Izquierdo y Derecho" src="https://github.com/user-attachments/assets/c2f50c1e-17e6-4076-8a68-be755c3a3445" />
 
 
-# Rangos de movimientos de Izquierda y Derecha
+# Rangos de movimientos de Arriba y Abajo
 
 <img width="1448" height="1086" alt="flexión y extensión cervical" src="https://github.com/user-attachments/assets/de452db6-1057-4259-a363-603930adcedc" />
 
