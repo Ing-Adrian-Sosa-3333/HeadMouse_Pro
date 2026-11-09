@@ -16,9 +16,10 @@
 
 <img width="1672" height="941" alt="Sistema de Asistencia Manos Libres para el control del cursor en ordenadores (1)" src="https://github.com/user-attachments/assets/2303e119-4a9b-4433-a38f-49b03e143bae" />
 
-# Rangos de movimiento expresivos eje superior
+# Rangos de movimiento de Izquierda y Derecha
 
-<img width="1484" height="1060" alt="Rangos de movimiento expresivos eje superior" src="https://github.com/user-attachments/assets/28cff551-ab0f-4e2e-acd7-9a0e82fa03b2" />
+<img width="1774" height="887" alt="Inclinación Lateral Izquierdo y Derecho" src="https://github.com/user-attachments/assets/c2f50c1e-17e6-4076-8a68-be755c3a3445" />
+
 
 # Flexión y Extensión
 
