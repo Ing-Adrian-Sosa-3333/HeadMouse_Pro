@@ -7,6 +7,10 @@
 
 <img width="998" height="606" alt="Dibujo Técnico - HeadMoxAir" src="https://github.com/user-attachments/assets/65023564-ad92-4f2a-b47f-bee6778e4720" />
 
+# Dispositivo real HeadMouse Pro
+
+<img width="1136" height="1280" alt="Diadema HeadMouse" src="https://github.com/user-attachments/assets/a9920d95-5adf-4ef9-9960-c8d54a0ac021" />
+
 
 # Funcionamiento del proyecto
 <img width="1610" height="977" alt="Dispositivo_IoT_y_conexiones_Bluetooth" src="https://github.com/user-attachments/assets/09274f28-2b4c-4be8-90ee-c29c9df137a1" />
