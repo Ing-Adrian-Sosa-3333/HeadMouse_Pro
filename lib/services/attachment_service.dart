@@ -12,7 +12,6 @@
 // auditoría se escriben en una sola operación: o se sube todo o nada. Nada
 // se borra: un adjunto se quita con estado = false y queda en el historial.
 
-import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -20,11 +19,10 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
-import 'package:open_filex/open_filex.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'audit.dart';
 import 'auth_service.dart';
+import 'open_file_io.dart' if (dart.library.js_interop) 'open_file_web.dart';
 import 'records_service.dart';
 
 /// Tamaño máximo de un archivo: 5 MB.
@@ -338,7 +336,8 @@ abstract class FileAccess {
   Future<PickedFile?> pick();
 
   /// Abre el archivo con la app del teléfono que corresponda (visor de PDF,
-  /// galería). Devuelve un mensaje si no se pudo.
+  /// galería) o, en la web, en una pestaña nueva. Devuelve un mensaje si no
+  /// se pudo.
   Future<String?> open(String name, Uint8List bytes);
 }
 
@@ -359,21 +358,6 @@ class DeviceFileAccess extends FileAccess {
   }
 
   @override
-  Future<String?> open(String name, Uint8List bytes) async {
-    try {
-      final dir = await getTemporaryDirectory();
-      final safeName = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final file = File('${dir.path}/$safeName');
-      await file.writeAsBytes(bytes, flush: true);
-      final result = await OpenFilex.open(file.path, type: mimeTypeFor(name));
-      return switch (result.type) {
-        ResultType.done => null,
-        ResultType.noAppToOpen =>
-          'No hay ninguna app en el teléfono para abrir este archivo.',
-        _ => 'No se pudo abrir el archivo (${result.message}).',
-      };
-    } catch (e) {
-      return 'No se pudo abrir el archivo.';
-    }
-  }
+  Future<String?> open(String name, Uint8List bytes) =>
+      openFileBytes(name, bytes, mimeTypeFor(name));
 }

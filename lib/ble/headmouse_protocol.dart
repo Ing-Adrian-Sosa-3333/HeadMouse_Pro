@@ -1,9 +1,3 @@
-// Protocolo BLE del HeadMouse Pro (ESP32-C3 SuperMini + MPU6050).
-//
-// Refleja el firmware del ESP32: UUIDs y formato de bytes de cada
-// característica. Si cambia el firmware, se cambia acá y nada más. Este archivo no depende del plugin de Bluetooth para poder
-// probarlo con tests comunes.
-
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -39,6 +33,11 @@ abstract final class HeadMouseUuids {
 
   /// [1] entra y [0] sale del modo configuración. READ | WRITE | NOTIFY.
   static const configMode = 'a8dbb497-199e-4a57-a8a9-be03415baf36';
+
+  /// 8 bytes: centroAX, centroAY de la última calibración como int32
+  /// little-endian. READ | NOTIFY (al conectar y al terminar cada calibración).
+  /// Opcional: los firmwares viejos no la tienen.
+  static const sensorCentro = '348a3921-f000-4239-b2c8-42e930879839';
 }
 
 /// Acciones que se pueden asignar a cada pulsador (constantes de BleMouse).
@@ -186,11 +185,11 @@ class DeviceConfig {
   @override
   bool operator ==(Object other) =>
       other is DeviceConfig &&
-      other.umbralMovimiento == umbralMovimiento &&
-      other.velocidadMax == velocidadMax &&
-      other.delayMovimiento == delayMovimiento &&
-      other.boton1 == boton1 &&
-      other.boton2 == boton2;
+          other.umbralMovimiento == umbralMovimiento &&
+          other.velocidadMax == velocidadMax &&
+          other.delayMovimiento == delayMovimiento &&
+          other.boton1 == boton1 &&
+          other.boton2 == boton2;
 
   @override
   int get hashCode => Object.hash(
@@ -204,8 +203,8 @@ class DeviceConfig {
   @override
   String toString() =>
       'DeviceConfig(umbral: $umbralMovimiento, velocidad: $velocidadMax, '
-      'delay: $delayMovimiento, boton1: ${boton1.firmwareName}, '
-      'boton2: ${boton2.firmwareName})';
+          'delay: $delayMovimiento, boton1: ${boton1.firmwareName}, '
+          'boton2: ${boton2.firmwareName})';
 }
 
 /// Par de lecturas del acelerómetro (eje X e Y).
@@ -243,6 +242,9 @@ abstract final class HeadMouseCodec {
       data.getInt16(2, Endian.little),
     );
   }
+
+  /// Centro de calibración: mismo formato que el calibrado (dos int32).
+  static AxisSample? sensorCentro(List<int> bytes) => sensorCalibrado(bytes);
 
   /// AX y AY calibrados: dos int32 little-endian.
   static AxisSample? sensorCalibrado(List<int> bytes) {

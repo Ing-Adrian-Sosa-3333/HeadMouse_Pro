@@ -49,7 +49,8 @@ class SensorTelemetry {
   final AxisSample? raw;
   final AxisSample? calibrado;
 
-  /// Centro de la última calibración. El firmware no lo envía; se deduce
+  /// Centro de la última calibración. Lo manda el ESP32 por la
+  /// característica CENTRO. Con un firmware viejo que no la tiene, se deduce
   /// porque calibrado = raw - centro, entonces centro = raw - calibrado.
   final AxisSample? centro;
 }
@@ -181,6 +182,9 @@ class HeadMouseBle extends ChangeNotifier {
   AxisSample? _raw;
   AxisSample? _cal;
   AxisSample? _centro;
+
+  /// true si el centro llega directo del ESP32 (característica CENTRO).
+  bool _centroFromDevice = false;
   bool _userDisconnect = false;
   bool _initialized = false;
 
@@ -206,7 +210,10 @@ class HeadMouseBle extends ChangeNotifier {
     }
     if (!supported) {
       throw const HeadMouseException(
-        'Bluetooth LE no está disponible en este equipo.',
+        kIsWeb
+            ? 'Este navegador no permite conectarse por Bluetooth. Usá '
+            'Chrome o Edge, o la app del teléfono.'
+            : 'Bluetooth LE no está disponible en este equipo.',
       );
     }
     // En web el navegador maneja el adaptador y los permisos.
@@ -215,9 +222,9 @@ class HeadMouseBle extends ChangeNotifier {
     var state = await FlutterBluePlus.adapterState
         .firstWhere((s) => s != BluetoothAdapterState.unknown)
         .timeout(
-          const Duration(seconds: 3),
-          onTimeout: () => FlutterBluePlus.adapterStateNow,
-        );
+      const Duration(seconds: 3),
+      onTimeout: () => FlutterBluePlus.adapterStateNow,
+    );
     if (state == BluetoothAdapterState.off &&
         defaultTargetPlatform == TargetPlatform.android) {
       try {
@@ -232,7 +239,7 @@ class HeadMouseBle extends ChangeNotifier {
       case BluetoothAdapterState.unauthorized:
         throw const HeadMouseException(
           'La app no tiene permiso para usar Bluetooth. Habilitalo en los '
-          'ajustes del teléfono.',
+              'ajustes del teléfono.',
         );
       case BluetoothAdapterState.unavailable:
         throw const HeadMouseException('Este equipo no tiene Bluetooth.');
@@ -341,6 +348,17 @@ class HeadMouseBle extends ChangeNotifier {
   static BluetoothService? _configService(List<BluetoothService> services) =>
       services.firstWhereOrNull((s) => s.serviceUuid == _serviceGuid);
 
+  /// Llena `_chars` con las características del servicio y devuelve los UUID
+  /// requeridos que no están. Sin servicio, devuelve todos.
+  List<String> _missingUuids(BluetoothService? service) {
+    _chars.clear();
+    for (final c
+    in service?.characteristics ?? const <BluetoothCharacteristic>[]) {
+      _chars[c.characteristicUuid.str128.toLowerCase()] = c;
+    }
+    return _requiredUuids.where((u) => !_chars.containsKey(u)).toList();
+  }
+
   static String _nameOf(BluetoothDevice d) {
     if (d.advName.isNotEmpty) return d.advName;
     if (d.platformName.isNotEmpty) return d.platformName;
@@ -395,46 +413,75 @@ class HeadMouseBle extends ChangeNotifier {
         _handleDisconnected();
       }
     });
+    await _waitLinkReady(device);
     await _setupGatt(device);
+  }
+
+  /// El HeadMouse es un mouse HID y exige vinculación. Cuando el teléfono ya
+  /// está vinculado, al reconectar Android cifra el enlace y el servicio HID
+  /// del sistema también lee el dispositivo. Mientras tanto Android rechaza
+  /// las operaciones GATT ("gatt.readCharacteristic() returned false").
+  /// Se espera a que termine la vinculación y se da un margen corto.
+  Future<void> _waitLinkReady(BluetoothDevice device) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await device.bondState
+          .firstWhere((s) => s != BluetoothBondState.bonding)
+          .timeout(const Duration(seconds: 20));
+    } catch (_) {}
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+  }
+
+  /// Reintenta una operación GATT que Android rechazó por estar ocupado.
+  Future<T> _gatt<T>(
+      BluetoothDevice device,
+      Future<T> Function() op, {
+        int attempts = 5,
+      }) async {
+    for (var i = 1; ; i++) {
+      try {
+        return await op();
+      } catch (e) {
+        if (i >= attempts || !device.isConnected) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 250 * i));
+      }
+    }
   }
 
   /// Error 133 de Android (`ANDROID_SPECIFIC_ERROR` / `GATT_ERROR`).
   static bool _isAndroidGenericError(Object e) =>
       e is FlutterBluePlusException &&
-      e.platform == ErrorPlatform.android &&
-      e.code == 133;
+          e.platform == ErrorPlatform.android &&
+          e.code == 133;
 
   Future<void> _setupGatt(BluetoothDevice device) async {
-    var service = _configService(await device.discoverServices());
-    if (service == null &&
+    var service = _configService(
+      await _gatt(device, () => device.discoverServices(), attempts: 3),
+    );
+    var missing = _missingUuids(service);
+    if (missing.isNotEmpty &&
         !kIsWeb &&
         defaultTargetPlatform == TargetPlatform.android) {
       // Android recuerda la tabla GATT de los equipos vinculados: si el ESP32
-      // se reprogramó después de vincularlo, sigue viendo los servicios del
-      // firmware anterior. Se borra esa copia y se vuelve a leer.
+      // se reprogramó después de vincularlo, sigue viendo el servicio o las
+      // características del firmware anterior. Se borra esa copia y se vuelve
+      // a leer.
       await device.clearGattCache();
       service = _configService(await device.discoverServices());
+      missing = _missingUuids(service);
     }
     if (service == null) {
       throw const HeadMouseException(
         'Ese dispositivo no tiene el servicio de configuración del '
-        'HeadMouse Pro. Revisá que tenga cargado el firmware correcto.',
+            'HeadMouse Pro. Revisá que tenga cargado el firmware correcto.',
       );
     }
-
-    _chars.clear();
-    for (final c in service.characteristics) {
-      _chars[c.characteristicUuid.str128.toLowerCase()] = c;
-    }
-    final missing = _requiredUuids
-        .where((u) => !_chars.containsKey(u))
-        .toList();
     if (missing.isNotEmpty) {
       throw HeadMouseException(
         'El firmware no expone todas las características esperadas '
-        '(${missing.length} faltantes). ¿La versión del firmware coincide?\n'
-        'Faltan: ${missing.join(', ')}\n'
-        'Recibidas: ${_chars.keys.join(', ')}',
+            '(${missing.length} faltantes). ¿La versión del firmware coincide?\n'
+            'Faltan: ${missing.join(', ')}\n'
+            'Recibidas: ${_chars.keys.join(', ')}',
       );
     }
 
@@ -442,18 +489,47 @@ class HeadMouseBle extends ChangeNotifier {
       final c = _chars[uuid]!;
       final sub = c.onValueReceived.listen((value) => _onValue(uuid, value));
       device.cancelWhenDisconnected(sub);
-      await c.setNotifyValue(true);
+      await _gatt(device, () => c.setNotifyValue(true));
     }
 
+    // Centro real de la calibración (opcional: firmwares viejos no la tienen).
+    _centroFromDevice = false;
+    final centroChar = _chars[HeadMouseUuids.sensorCentro];
+    if (centroChar != null) {
+      final sub = centroChar.onValueReceived.listen(
+            (value) => _onValue(HeadMouseUuids.sensorCentro, value),
+      );
+      device.cancelWhenDisconnected(sub);
+      try {
+        await _gatt(device, () => centroChar.setNotifyValue(true));
+        _onValue(
+          HeadMouseUuids.sensorCentro,
+          await _gatt(device, () => centroChar.read()),
+        );
+      } catch (_) {
+        if (!device.isConnected) rethrow;
+      }
+    }
+
+    // Las lecturas iniciales no son imprescindibles: si alguna falla, el
+    // valor llega igual por notificación (sensor y estado cada 100 ms).
+    List<int>? macBytes;
+    try {
+      macBytes = await _gatt(device, () => _chars[HeadMouseUuids.mac]!.read());
+    } catch (_) {}
     mac =
-        HeadMouseCodec.mac(await _chars[HeadMouseUuids.mac]!.read()) ??
-        (defaultTargetPlatform == TargetPlatform.android
-            ? device.remoteId.str
-            : mac);
+        (macBytes == null ? null : HeadMouseCodec.mac(macBytes)) ??
+            (defaultTargetPlatform == TargetPlatform.android
+                ? device.remoteId.str
+                : mac);
 
     // Valores iniciales: cada read() también pasa por _onValue.
     for (final uuid in _notifyUuids) {
-      _onValue(uuid, await _chars[uuid]!.read());
+      try {
+        _onValue(uuid, await _gatt(device, () => _chars[uuid]!.read()));
+      } catch (_) {
+        if (!device.isConnected) rethrow;
+      }
     }
   }
 
@@ -470,9 +546,17 @@ class HeadMouseBle extends ChangeNotifier {
         _publishTelemetry();
       case HeadMouseUuids.sensorCalibrado:
         _cal = HeadMouseCodec.sensorCalibrado(value) ?? _cal;
-        // En cada ciclo el ESP32 manda primero el raw y después el
-        // calibrado, así que el par es del mismo instante.
-        if (_raw != null && _cal != null) _centro = _raw! - _cal!;
+        // Solo con firmware viejo (sin CENTRO): se deduce del par raw /
+        // calibrado, que en cada ciclo sale de la misma lectura.
+        if (!_centroFromDevice && _raw != null && _cal != null) {
+          _centro = _raw! - _cal!;
+        }
+        _publishTelemetry();
+      case HeadMouseUuids.sensorCentro:
+        final centro = HeadMouseCodec.sensorCentro(value);
+        if (centro == null) return;
+        _centro = centro;
+        _centroFromDevice = true;
         _publishTelemetry();
       case HeadMouseUuids.sensorStatus:
         final s = HeadMouseCodec.sensorStatus(value);
@@ -513,8 +597,11 @@ class HeadMouseBle extends ChangeNotifier {
   Future<void> setConfigMode(bool enabled) async {
     final c = _requireChar(HeadMouseUuids.configMode);
     try {
-      await c.write(HeadMouseCodec.configModeCommand(enabled));
-      final confirmed = HeadMouseCodec.configMode(await c.read());
+      final device = c.device;
+      await _gatt(device, () => c.write(HeadMouseCodec.configModeCommand(enabled)));
+      final confirmed = HeadMouseCodec.configMode(
+        await _gatt(device, () => c.read()),
+      );
       configMode = confirmed ?? enabled;
       notifyListeners();
     } catch (e) {
@@ -555,7 +642,7 @@ class HeadMouseBle extends ChangeNotifier {
     if (applied != desired) {
       throw HeadMouseException(
         'El HeadMouse no aplicó la configuración. Tiene: '
-        '${applied ?? 'sin respuesta'}',
+            '${applied ?? 'sin respuesta'}',
       );
     }
     configHistory.add(
@@ -603,8 +690,12 @@ class HeadMouseBle extends ChangeNotifier {
           'El MPU6050 no responde, no se pudo calibrar. Revisá el sensor.',
         );
       }
-      // Esperar un par raw/calibrado nuevo para deducir el centro.
-      await Future<void>.delayed(const Duration(milliseconds: 350));
+      // Con CENTRO, el ESP32 lo notifica antes del estado "listo", así que
+      // ya está actualizado. Con firmware viejo hay que esperar un par
+      // raw/calibrado nuevo para deducirlo.
+      if (!_centroFromDevice) {
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+      }
       final record = CalibrationRecord(
         fecha: DateTime.now(),
         motivo: motivo,
@@ -693,7 +784,7 @@ class HeadMouseBle extends ChangeNotifier {
     if (e is TimeoutException) {
       return whileConnecting
           ? 'El HeadMouse no respondió. Verificá que esté encendido y que no '
-                'esté conectado a la computadora.'
+          'esté conectado a la computadora.'
           : 'El HeadMouse no respondió a tiempo.';
     }
     if (_isAndroidGenericError(e)) {
@@ -718,7 +809,7 @@ class HeadMouseBle extends ChangeNotifier {
     if (lower.contains('timeout') || lower.contains('timed out')) {
       return whileConnecting
           ? 'El HeadMouse no respondió. Verificá que esté encendido y que no '
-                'esté conectado a la computadora.'
+          'esté conectado a la computadora.'
           : 'El HeadMouse no respondió a tiempo.';
     }
     return 'Error de Bluetooth: $text';

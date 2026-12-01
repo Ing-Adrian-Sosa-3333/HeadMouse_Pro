@@ -129,3 +129,19 @@ flutter build apk --release
 
 La versión de release se firma con la clave de depuración. Para publicar en
 Play Store hay que configurar una clave propia en `android/app/build.gradle.kts`.
+
+## Publicación web
+
+La versión web se publica en Firebase Hosting (incluido en el plan gratuito):
+
+```bash
+flutter build web --release
+firebase deploy --only hosting
+```
+
+Queda disponible en `https://headmousepro.com.py` y en
+`https://headmouse-pro.web.app`. El dominio está registrado en NIC.py, sus
+DNS están en Cloudflare y se conecta en la consola de Firebase (Hosting →
+Agregar dominio personalizado). En la web la conexión Bluetooth con el
+HeadMouse funciona en Chrome y Edge; en Safari y Firefox se usa la app del
+teléfono.

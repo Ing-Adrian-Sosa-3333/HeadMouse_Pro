@@ -17,7 +17,8 @@ const _policySections = [
     'Esta Política explica cómo se tratan los datos personales en HeadMouse '
         'Pro, un sistema de asistencia que permite usar ordenadores sin las '
         'manos. Un dispositivo colocado en la cabeza controla el cursor, y '
-        'una aplicación móvil permite configurarlo y darle seguimiento. El '
+        'una aplicación, para el teléfono y la web, permite configurarlo y '
+        'darle seguimiento. El '
         'responsable de la aplicación y del tratamiento de los datos es '
         'Fernando Adrian Ortiz Sosa.',
   ),
@@ -65,7 +66,7 @@ const _policySections = [
   ),
   _PolicySection(
     '7. Quién puede ver tus datos',
-    'Solo tú, tu cuidador asignado y el administrador autorizado, según tu '
+    'Solo vos, tu cuidador asignado y el administrador autorizado, según tu '
         'rol. Tus datos no se venden ni se comunican a terceros, salvo '
         'obligación legal, tu consentimiento expreso o cuando sea necesario '
         'para prestar el servicio, como el alojamiento en Firebase.',
@@ -73,11 +74,12 @@ const _policySections = [
   _PolicySection(
     '8. Dónde se almacenan y cómo se protegen',
     'Los datos se almacenan en Firebase: Cloud Firestore para la '
-        'información estructurada, Realtime Database para la telemetría '
-        'temporal y Firebase Authentication para el acceso. Se protegen con '
-        'autenticación, control de acceso por roles, reglas de seguridad, '
-        'cifrado de contraseñas, gestión de sesiones, registros de auditoría '
-        'y copias de seguridad.',
+        'información y los documentos adjuntos, y Firebase Authentication '
+        'para el acceso. La telemetría del sensor solo se muestra en vivo '
+        'mientras el dispositivo está conectado y no se guarda. Los datos se '
+        'protegen con autenticación, control de acceso por roles, reglas de '
+        'seguridad, cifrado de contraseñas, gestión de sesiones y registros '
+        'de auditoría.',
   ),
   _PolicySection(
     '9. Tus derechos',
@@ -139,7 +141,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
               ),
               const SizedBox(height: 2),
               Text(
-                'Versión 1.0 · Última actualización: septiembre de 2026',
+                'Versión 1.1 · Última actualización: noviembre de 2026',
                 style: AppTextStyles.body(
                   fontSize: 11,
                   color: AppColors.textMute,
