@@ -2,13 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:headmouse_pro/screens/admin_plans_screen.dart';
 import 'package:headmouse_pro/screens/billing_screen.dart';
+import 'package:headmouse_pro/screens/checkout_screen.dart';
 import 'package:headmouse_pro/screens/device_history_screen.dart';
+import 'package:headmouse_pro/screens/receipt_screen.dart';
 import 'package:headmouse_pro/services/admin_service.dart';
 import 'package:headmouse_pro/services/auth_service.dart';
 import 'package:headmouse_pro/services/billing_service.dart';
 import 'package:headmouse_pro/services/care_service.dart';
 import 'package:headmouse_pro/services/device_service.dart';
+import 'package:headmouse_pro/widgets/filter_chips.dart';
 import 'package:headmouse_pro/widgets/gradient_button.dart';
+import 'package:headmouse_pro/widgets/payment_tile.dart';
 
 import 'fake_admin_service.dart';
 import 'fake_billing_service.dart';
@@ -138,7 +142,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('activar Premium con QR: la pasarela simulada lo aprueba', (
+    testWidgets('se paga solo por transferencia o en efectivo (sin QR)', (
       tester,
     ) async {
       billing.plans.clear();
@@ -146,35 +150,16 @@ void main() {
       await show(tester, const BillingScreen());
       expect(find.text('Sin plan'), findsOneWidget);
       expect(find.text('Todavía no hay pagos registrados.'), findsOneWidget);
+      expect(find.text('QR Bancard'), findsNothing);
 
       await tap(tester, find.text('Activar Plan Premium'));
       expect(find.text('Gs. 200.000'), findsOneWidget);
-      await tap(tester, find.text('Pagar con QR'));
-      expect(find.text('Simular pago aprobado'), findsOneWidget);
-
-      await tap(tester, find.text('Simular pago aprobado'));
-      expect(find.text('¡Pago aprobado!'), findsOneWidget);
-      expect(billing.calls, ['qr p1 premium 200000 aprobado']);
-
-      await tap(tester, find.text('Volver a Facturación'));
-      expect(
-        find.text('Pago aprobado. Comprobante HM-20261113-NUEVO.'),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('un pago rechazado se puede volver a intentar', (tester) async {
-      billing.plans.clear();
-      billing.payments.clear();
-      await show(tester, const BillingScreen());
-      await tap(tester, find.text('Activar Plan Premium'));
-      await tap(tester, find.text('Pagar con QR'));
-      await tap(tester, find.text('Simular pago rechazado'));
-
-      expect(find.text('Pago rechazado'), findsOneWidget);
-      expect(billing.calls, ['qr p1 premium 200000 rechazado']);
-      await tap(tester, find.text('Intentar de nuevo'));
-      expect(find.text('Pagar con QR'), findsOneWidget);
+      expect(find.text('Transferencia bancaria'), findsOneWidget);
+      expect(find.text('Pago en efectivo'), findsOneWidget);
+      expect(find.text('QR Bancard'), findsNothing);
+      expect(find.text('Pagar con QR'), findsNothing);
+      // Arranca en transferencia.
+      expect(find.text('Enviar comprobante'), findsOneWidget);
     });
 
     testWidgets('la transferencia pide el número de operación', (tester) async {
@@ -302,6 +287,209 @@ void main() {
 
       await tap(tester, find.text('Usar esta configuración · Premium').first);
       expect(find.text('Función del Plan Premium'), findsOneWidget);
+    });
+
+    // ---- Cada botón de Facturación, Pagar y Planes hace lo que dice ----
+
+    DateTime day(int fromToday) {
+      final now = DateTime.now();
+      return DateTime(now.year, now.month, now.day + fromToday, 12);
+    }
+
+    testWidgets('el plan vencido se paga con "Pagar y reactivar"', (
+      tester,
+    ) async {
+      billing.plans['p1'] = PremiumPlan(
+        idPaciente: 'p1',
+        nombrePaciente: 'Juan Paredes',
+        activo: true,
+        proximoPago: day(-5),
+      );
+      billing.payments.removeWhere((p) => p.pendiente);
+      await show(tester, const BillingScreen());
+      expect(find.textContaining('Venció el pago'), findsOneWidget);
+      expect(find.text('Cancelar la renovación'), findsNothing);
+
+      await tap(tester, find.text('Pagar y reactivar'));
+      expect(find.byType(CheckoutScreen), findsOneWidget);
+      expect(find.text('Plan Premium'), findsOneWidget);
+      expect(find.text('Gs. 200.000'), findsOneWidget);
+    });
+
+    testWidgets('reanudar la renovación no pide confirmación', (tester) async {
+      billing.plans['p1'] = PremiumPlan(
+        idPaciente: 'p1',
+        nombrePaciente: 'Juan Paredes',
+        activo: true,
+        cancelado: true,
+        proximoPago: day(10),
+      );
+      billing.payments.removeWhere((p) => p.pendiente);
+      await show(tester, const BillingScreen());
+      expect(find.textContaining('No se va a renovar'), findsOneWidget);
+
+      await tap(tester, find.text('Reanudar la renovación'));
+      expect(find.text('¿Cancelar la renovación?'), findsNothing);
+      expect(billing.calls, ['renovación p1 cancelado=false']);
+      expect(
+        find.text('Listo. El Plan Premium se renueva de nuevo.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('en efectivo se genera la orden y se ve el comprobante', (
+      tester,
+    ) async {
+      billing.payments.clear();
+      await show(tester, const BillingScreen());
+      await tap(tester, find.text('Pagar el dispositivo'));
+      await tap(tester, find.text('Pago en efectivo'));
+      expect(find.text('Generar orden de pago'), findsOneWidget);
+      expect(find.text('Enviar comprobante'), findsNothing);
+      expect(
+        find.widgetWithText(
+          TextFormField,
+          'N° de operación de la transferencia',
+        ),
+        findsNothing,
+      );
+
+      await tap(tester, find.text('Generar orden de pago'));
+      expect(billing.calls, ['informar dispositivo efectivo ']);
+      expect(find.text('Orden de pago generada'), findsOneWidget);
+
+      await tap(tester, find.text('Ver comprobante'));
+      expect(find.byType(ReceiptScreen), findsOneWidget);
+      expect(find.text('N° HM-20261113-NUEVO'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tap(tester, find.text('Volver a Facturación'));
+      expect(find.byType(CheckoutScreen), findsNothing);
+      expect(find.textContaining('Pago informado'), findsOneWidget);
+    });
+
+    testWidgets('la flecha de volver en Pagar', (tester) async {
+      billing.payments.clear();
+      await show(tester, const BillingScreen());
+
+      // Sin pagar: vuelve sin hacer nada.
+      await tap(tester, find.text('Pagar el dispositivo'));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(CheckoutScreen), findsNothing);
+      expect(find.textContaining('Pago informado'), findsNothing);
+      expect(billing.calls, isEmpty);
+
+      // Después de pagar: vuelve y avisa que quedó pendiente.
+      await tap(tester, find.text('Pagar el dispositivo'));
+      await tester.enterText(
+        find.widgetWithText(
+          TextFormField,
+          'N° de operación de la transferencia',
+        ),
+        '123',
+      );
+      await tap(tester, find.text('Enviar comprobante'));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(CheckoutScreen), findsNothing);
+      expect(find.textContaining('Pago informado'), findsOneWidget);
+    });
+
+    testWidgets('los comprobantes se abren desde la lista y el dispositivo', (
+      tester,
+    ) async {
+      await show(tester, const BillingScreen());
+      await tap(tester, find.text('Ver comprobante'));
+      expect(find.text('N° HM-20260804-PAY01'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      final tiles = find.byType(PaymentTile);
+      expect(tiles, findsNWidgets(3));
+      await tap(tester, tiles.at(1));
+      expect(find.text('N° HM-20261103-PAY02'), findsOneWidget);
+    });
+
+    testWidgets('el cuidador con dos pacientes cambia de uno a otro', (
+      tester,
+    ) async {
+      (CareService.instance as FakeCareService).links.add(
+        const CareAssignment(
+          idCuidador: 'c1',
+          idPaciente: 'p2',
+          nombreCuidador: 'María González',
+          nombrePaciente: 'Lucía Fernández',
+          parentesco: 'Madre',
+          responsabilidad: Responsibility.principal,
+          permisos: CarePermissions(),
+        ),
+      );
+      await show(tester, const BillingScreen(caregiverNav: true));
+      expect(find.text('Activo'), findsOneWidget);
+
+      await tap(
+        tester,
+        find.descendant(
+          of: find.byType(FilterChips),
+          matching: find.text('Lucía Fernández'),
+        ),
+      );
+      expect(find.text('Sin plan'), findsOneWidget);
+      expect(find.text('Activar Plan Premium'), findsOneWidget);
+      expect(find.text('Todavía no hay pagos registrados.'), findsOneWidget);
+    });
+
+    testWidgets('el administrador filtra pacientes y abre comprobantes', (
+      tester,
+    ) async {
+      await show(tester, const AdminPlansScreen());
+      // Juan Paredes es el único paciente activo: Premium, B2C.
+      for (final (chip, shown) in [
+        ('Sin plan', false),
+        ('Vencidos', false),
+        ('B2B', false),
+        ('Premium', true),
+        ('B2C', true),
+        ('Todos', true),
+      ]) {
+        await tap(
+          tester,
+          find.descendant(
+            of: find.byType(FilterChips),
+            matching: find.text(chip),
+          ),
+        );
+        expect(
+          find.text('HeadMouse Pro · #0231'),
+          shown ? findsOneWidget : findsNothing,
+          reason: chip,
+        );
+        expect(
+          find.text('Ningún paciente con este filtro.'),
+          shown ? findsNothing : findsOneWidget,
+          reason: chip,
+        );
+      }
+
+      await tap(tester, find.widgetWithText(TextButton, 'Ver').first);
+      expect(find.text('N° HM-20261112-PAY03'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tap(tester, find.byType(PaymentTile).last);
+      expect(find.text('N° HM-20260804-PAY01'), findsOneWidget);
+    });
+
+    testWidgets('cancelar el rechazo no rechaza el pago', (tester) async {
+      await show(tester, const AdminPlansScreen());
+      await tap(tester, find.text('Rechazar'));
+      expect(find.text('¿Rechazar el pago?'), findsOneWidget);
+
+      await tap(tester, find.text('Cancelar').last);
+      expect(find.text('¿Rechazar el pago?'), findsNothing);
+      expect(billing.calls, isEmpty);
     });
   });
 }

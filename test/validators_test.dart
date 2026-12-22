@@ -66,12 +66,48 @@ void main() {
   });
 
   group('Validators.newPassword', () {
-    test('exige largo mínimo y fuerza mínima', () {
+    test('acepta solo si cumple los cinco requisitos', () {
       expect(Validators.newPassword(''), AppStrings.passwordRequired);
-      expect(Validators.newPassword('Ab1!'), AppStrings.passwordTooShort);
-      expect(Validators.newPassword('abcdefgh'), AppStrings.passwordTooWeak);
-      expect(Validators.newPassword('abcdefgh1'), isNull);
       expect(Validators.newPassword('Abcdefg1!'), isNull);
+      expect(Validators.newPassword('Ñandutí#2026'), isNull);
+    });
+
+    test('"12345678" (el caso de la profe) no pasa', () {
+      expect(
+        Validators.newPassword('12345678'),
+        'La contraseña necesita una mayúscula, una minúscula y '
+        'un símbolo (!, #, @…).',
+      );
+    });
+
+    test('el mensaje dice exactamente qué falta', () {
+      expect(
+        Validators.newPassword('Ab1!'),
+        'La contraseña necesita al menos 8 caracteres.',
+      );
+      expect(
+        Validators.newPassword('Abcdefgh1'),
+        'La contraseña necesita un símbolo (!, #, @…).',
+      );
+      expect(
+        Validators.newPassword('abcdefgh'),
+        'La contraseña necesita una mayúscula, un número y '
+        'un símbolo (!, #, @…).',
+      );
+    });
+  });
+
+  group('Validators.notOwnEmail', () {
+    test('rechaza el correo de la propia cuenta, sin importar mayúsculas', () {
+      expect(
+        Validators.notOwnEmail(' Cuidador@Correo.com ', 'cuidador@correo.com'),
+        AppStrings.ownEmail,
+      );
+      expect(
+        Validators.notOwnEmail('paciente@correo.com', 'cuidador@correo.com'),
+        isNull,
+      );
+      expect(Validators.notOwnEmail('paciente@correo.com', null), isNull);
     });
   });
 
@@ -84,18 +120,19 @@ void main() {
     });
   });
 
-  group('passwordStrength', () {
-    test('puntúa de 0 a 4', () {
-      expect(passwordStrength(''), 0);
-      expect(passwordStrength('abc'), 0);
-      expect(passwordStrength('abcdefgh'), 1);
-      expect(passwordStrength('abcdefgh1'), 2);
-      expect(passwordStrength('Abcdefgh1'), 3);
-      expect(passwordStrength('Abcdefgh1!'), 4);
+  group('missingPasswordRules', () {
+    test('lista lo que falta en orden', () {
+      expect(missingPasswordRules(''), PasswordRule.values);
+      expect(missingPasswordRules('12345678'), [
+        PasswordRule.upper,
+        PasswordRule.lower,
+        PasswordRule.symbol,
+      ]);
+      expect(missingPasswordRules('Abcdefg1!'), isEmpty);
     });
 
-    test('una contraseña corta nunca pasa de 1', () {
-      expect(passwordStrength('Ab1!'), 1);
+    test('los espacios no cuentan como símbolo', () {
+      expect(missingPasswordRules('Abcdef 12'), [PasswordRule.symbol]);
     });
   });
 }

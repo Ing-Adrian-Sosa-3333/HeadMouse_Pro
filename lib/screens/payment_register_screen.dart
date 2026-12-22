@@ -9,9 +9,9 @@ import '../widgets/form_fields.dart';
 import '../widgets/gradient_button.dart';
 import '../widgets/info_card.dart';
 
-/// El administrador registra un pago que recibió (efectivo, transferencia
-/// o QR fuera de la app). Queda aprobado y, si es Plan Premium, el plan se
-/// extiende un mes. Vuelve con un mensaje.
+/// El administrador registra un pago que recibió (efectivo o transferencia).
+/// Queda aprobado y, si es Plan Premium, el plan se extiende un mes. Vuelve
+/// con un mensaje.
 class PaymentRegisterScreen extends StatefulWidget {
   const PaymentRegisterScreen({
     super.key,
@@ -116,7 +116,7 @@ class _PaymentRegisterScreenState extends State<PaymentRegisterScreen> {
               ),
               ChoiceDropdown<PaymentMethod>(
                 value: _method,
-                values: PaymentMethod.values,
+                values: PaymentMethod.offered,
                 hint: 'Cómo pagó',
                 icon: Icons.payments_outlined,
                 onChanged: (value) {

@@ -29,6 +29,9 @@ class _DeviceBleScanScreenState extends State<DeviceBleScanScreen>
   String? _selectedId;
   bool _connecting = false;
 
+  /// Muestra también los equipos que no parecen un HeadMouse.
+  bool _showOthers = false;
+
   @override
   void initState() {
     super.initState();
@@ -42,13 +45,14 @@ class _DeviceBleScanScreenState extends State<DeviceBleScanScreen>
     super.dispose();
   }
 
+  /// El que tocó el usuario o, si no tocó ninguno, el primer sugerido.
   HeadMouseFound? get _selected {
-    final found = _ble.found;
-    if (found.isEmpty) return null;
-    return found.firstWhere(
-      (f) => f.id == _selectedId,
-      orElse: () => found.first,
-    );
+    HeadMouseFound? firstSuggested;
+    for (final f in _ble.found) {
+      if (f.id == _selectedId) return f;
+      if (f.suggested) firstSuggested ??= f;
+    }
+    return firstSuggested;
   }
 
   Future<void> _connect() async {
@@ -106,8 +110,24 @@ class _DeviceBleScanScreenState extends State<DeviceBleScanScreen>
           listenable: _ble,
           builder: (context, _) {
             final scanning = _ble.scanning;
-            final found = _ble.found;
+            final suggested = [
+              for (final f in _ble.found)
+                if (f.suggested) f,
+            ];
+            final others = [
+              for (final f in _ble.found)
+                if (!f.suggested) f,
+            ];
+            final showOthers = _showOthers || suggested.isEmpty;
             final selected = _selected;
+            Widget tile(HeadMouseFound device) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _DeviceTile(
+                device: device,
+                selected: device.id == selected?.id,
+                onTap: () => setState(() => _selectedId = device.id),
+              ),
+            );
             return SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
               child: Column(
@@ -154,11 +174,14 @@ class _DeviceBleScanScreenState extends State<DeviceBleScanScreen>
                   ),
                   const SizedBox(height: 18),
                   Text(
-                    scanning
+                    suggested.isNotEmpty
+                        ? 'Elegí tu HeadMouse Pro.'
+                        : scanning
                         ? 'Buscando HeadMouse Pro cerca tuyo…'
-                        : found.isEmpty
-                        ? 'No se encontró ningún HeadMouse Pro.'
-                        : 'Elegí tu HeadMouse Pro.',
+                        : others.isEmpty
+                        ? 'No se encontró ningún dispositivo.'
+                        : 'No reconocimos ningún HeadMouse Pro. Si le '
+                              'cambiaste el nombre, elegilo de la lista.',
                     textAlign: TextAlign.center,
                     style: AppTextStyles.body(
                       fontSize: 12,
@@ -168,7 +191,7 @@ class _DeviceBleScanScreenState extends State<DeviceBleScanScreen>
                   if (_ble.scanError != null) ...[
                     const SizedBox(height: 12),
                     _Notice(text: _ble.scanError!, color: AppColors.coral),
-                  ] else if (!scanning && found.isEmpty) ...[
+                  ] else if (!scanning && suggested.isEmpty) ...[
                     const SizedBox(height: 12),
                     const _Notice(
                       text:
@@ -179,15 +202,41 @@ class _DeviceBleScanScreenState extends State<DeviceBleScanScreen>
                     ),
                   ],
                   const SizedBox(height: 24),
-                  for (final device in found)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: _DeviceTile(
-                        device: device,
-                        selected: device.id == selected?.id,
-                        onTap: () => setState(() => _selectedId = device.id),
+                  if (suggested.isNotEmpty) ...[
+                    const _SectionLabel('Sugeridos'),
+                    for (final device in suggested) tile(device),
+                  ],
+                  if (others.isNotEmpty && suggested.isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () => setState(() {
+                          _showOthers = !_showOthers;
+                          // Al ocultarlos, no queda elegido uno que no se ve.
+                          if (!_showOthers && selected?.suggested == false) {
+                            _selectedId = null;
+                          }
+                        }),
+                        icon: Icon(
+                          showOthers ? Icons.expand_less : Icons.expand_more,
+                          color: AppColors.textMute,
+                        ),
+                        label: Text(
+                          showOthers
+                              ? 'Ocultar otros dispositivos'
+                              : 'Ver otros dispositivos (${others.length})',
+                          style: AppTextStyles.body(
+                            fontSize: 12,
+                            color: AppColors.textMute,
+                          ),
+                        ),
                       ),
                     ),
+                  if (others.isNotEmpty && showOthers) ...[
+                    if (suggested.isEmpty)
+                      const _SectionLabel('Dispositivos cercanos'),
+                    for (final device in others) tile(device),
+                  ],
                   const SizedBox(height: 10),
                   GradientButton(
                     label: _connecting ? 'Conectando…' : 'Conectar',
@@ -246,7 +295,9 @@ class _DeviceTile extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: '${device.name} ${device.id}',
+      label:
+          '${device.name} ${device.id}'
+          '${device.suggested ? ', sugerido' : ''}',
       excludeSemantics: true,
       onTap: onTap,
       child: GestureDetector(
@@ -265,7 +316,11 @@ class _DeviceTile extends StatelessWidget {
           child: Row(
             spacing: 12,
             children: [
-              Icon(Icons.memory, color: AppColors.cyan, size: 18),
+              Icon(
+                device.suggested ? Icons.memory : Icons.bluetooth,
+                color: device.suggested ? AppColors.cyan : AppColors.textMute,
+                size: 18,
+              ),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -291,6 +346,26 @@ class _DeviceTile extends StatelessWidget {
                 ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          text.toUpperCase(),
+          style: AppTextStyles.mono(fontSize: 10, color: AppColors.textMute),
         ),
       ),
     );

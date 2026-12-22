@@ -308,7 +308,9 @@ class AuthService {
     'user-disabled' => 'Tu cuenta está bloqueada. Contactá al administrador.',
     'too-many-requests' =>
       'Demasiados intentos. Esperá unos minutos y volvé a probar.',
-    'email-already-in-use' => 'Ya existe una cuenta con ese correo.',
+    'email-already-in-use' =>
+      'Ya existe una cuenta con ese correo. Cada usuario (paciente o '
+          'cuidador) necesita su propio correo.',
     'weak-password' => 'La contraseña es demasiado débil.',
     'network-request-failed' => 'Sin conexión a internet.',
     'operation-not-allowed' =>

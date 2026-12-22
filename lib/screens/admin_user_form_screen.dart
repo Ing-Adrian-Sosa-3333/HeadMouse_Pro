@@ -173,7 +173,12 @@ class _AdminUserFormScreenState extends State<AdminUserFormScreen> {
                     controller: _email,
                     keyboardType: TextInputType.emailAddress,
                     textInputAction: TextInputAction.next,
-                    validator: Validators.email,
+                    validator: (v) =>
+                        Validators.email(v) ??
+                        Validators.notOwnEmail(
+                          v,
+                          AuthService.instance.current?.email,
+                        ),
                     style: AppTextStyles.body(fontSize: 13),
                     decoration: appFieldDecoration(
                       hintText: AppStrings.emailHint,

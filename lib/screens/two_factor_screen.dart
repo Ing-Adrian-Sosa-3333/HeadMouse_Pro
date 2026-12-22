@@ -14,8 +14,9 @@ import '../widgets/gradient_button.dart';
 import '../widgets/status_badge.dart';
 import 'login_screen.dart';
 
-/// Segundo paso para entrar: el código de 6 dígitos que "llega" por SMS o
-/// por correo. El envío es simulado (ver two_factor_service.dart): el
+/// Segundo paso para entrar: el código de 6 dígitos que llega por correo o
+/// por SMS. Por correo puede ser real (Cloud Function) o simulado; por SMS
+/// siempre es simulado (ver two_factor_service.dart). Si es simulado, el
 /// mensaje aparece arriba, como una notificación.
 class TwoFactorScreen extends StatefulWidget {
   const TwoFactorScreen({
@@ -40,12 +41,18 @@ class _TwoFactorScreenState extends State<TwoFactorScreen> {
   final _service = TwoFactorService.instance;
   late TwoFactorChannel _channel = widget.user.twoFactor.effectiveChannel;
 
-  /// `null` mientras se "envía" el código.
+  /// `null` mientras se envía el código (o si no se pudo enviar).
   TwoFactorChallenge? _challenge;
   Timer? _sending;
   Timer? _ticker;
   int _wait = 0;
   String? _error;
+
+  /// Por qué no se pudo enviar el código.
+  String? _sendError;
+
+  /// Descarta las respuestas de envíos viejos si se pidió otro.
+  int _sendId = 0;
   bool _verifying = false;
 
   @override
@@ -62,29 +69,53 @@ class _TwoFactorScreenState extends State<TwoFactorScreen> {
     super.dispose();
   }
 
-  void _send() {
+  /// Espera mínima de "enviando…", cancelable al salir de la pantalla.
+  Future<void> _minimumSendTime() {
+    final done = Completer<void>();
+    _sending = Timer(_sendTime, done.complete);
+    return done.future;
+  }
+
+  Future<void> _send() async {
+    final id = ++_sendId;
     _sending?.cancel();
     _ticker?.cancel();
     setState(() {
       _challenge = null;
+      _sendError = null;
       _error = null;
       _code.clear();
     });
-    _sending = Timer(_sendTime, () {
-      if (!mounted) return;
-      setState(() {
-        _challenge = _service.start(
+    final TwoFactorChallenge challenge;
+    try {
+      final results = await Future.wait<Object?>([
+        _service.start(
           widget.user.twoFactor,
           email: widget.user.email,
           channel: _channel,
+        ),
+        _minimumSendTime(),
+      ]);
+      challenge = results.first! as TwoFactorChallenge;
+    } catch (e) {
+      if (mounted && id == _sendId) {
+        setState(
+          () => _sendError = e is AuthException
+              ? e.message
+              : 'No se pudo enviar el código. Probá de nuevo.',
         );
-        _wait = TwoFactorService.resendDelay.inSeconds;
-      });
-      _ticker = Timer.periodic(const Duration(seconds: 1), (timer) {
-        if (!mounted) return;
-        setState(() => _wait--);
-        if (_wait <= 0) timer.cancel();
-      });
+      }
+      return;
+    }
+    if (!mounted || id != _sendId) return;
+    setState(() {
+      _challenge = challenge;
+      _wait = TwoFactorService.resendDelay.inSeconds;
+    });
+    _ticker = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) return;
+      setState(() => _wait--);
+      if (_wait <= 0) timer.cancel();
     });
   }
 
@@ -98,22 +129,34 @@ class _TwoFactorScreenState extends State<TwoFactorScreen> {
   /// Como el autocompletado de códigos de Android: copia el código del
   /// mensaje al campo.
   void _fill() {
-    final challenge = _challenge;
-    if (challenge == null) return;
-    _code.text = challenge.code;
+    final code = _challenge?.code;
+    if (code == null) return;
+    _code.text = code;
     _verify();
   }
 
   Future<void> _verify() async {
     final challenge = _challenge;
     if (challenge == null || _verifying) return;
-    final attempt =
-        challenge.remainingAttempts > 0 &&
-        !DateTime.now().isAfter(challenge.expiresAt);
-    final result = challenge.verify(_code.text);
-    final ok = result == VerifyResult.ok;
+    final before = challenge.remainingAttempts;
     setState(() => _verifying = true);
-    if (attempt) {
+    final VerifyResult result;
+    try {
+      result = await _service.verify(challenge, _code.text);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _verifying = false;
+        _error = e is AuthException
+            ? e.message
+            : 'No se pudo verificar el código. Probá de nuevo.';
+      });
+      return;
+    }
+    final ok = result == VerifyResult.ok;
+    // Solo cuenta como intento si se comparó el código (no si ya estaba
+    // vencido o bloqueado).
+    if (challenge.remainingAttempts < before) {
       await _service.recordAttempt(
         widget.user,
         ok: ok,
@@ -157,22 +200,26 @@ class _TwoFactorScreenState extends State<TwoFactorScreen> {
   String get _intro {
     final challenge = _challenge;
     final sms = _channel == TwoFactorChannel.sms;
+    if (_sendError != null) return _sendError!;
     if (challenge == null) {
       return sms
           ? 'Enviando el código por SMS…'
           : 'Enviando el código por correo…';
     }
-    return sms
-        ? 'Te enviamos un código de 6 dígitos por SMS al '
-              '${challenge.destination}.'
-        : 'Te enviamos un código de 6 dígitos por correo a '
-              '${challenge.destination}.';
+    if (sms) {
+      return 'Te enviamos un código de 6 dígitos por SMS al '
+          '${challenge.destination}.';
+    }
+    return 'Te enviamos un código de 6 dígitos por correo a '
+        '${challenge.destination}.'
+        '${challenge.isSimulated ? '' : ' Si no lo ves, revisá la carpeta de spam.'}';
   }
 
   @override
   Widget build(BuildContext context) {
     final challenge = _challenge;
     final ready = challenge != null && !_verifying;
+    final failed = _sendError != null;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -188,9 +235,9 @@ class _TwoFactorScreenState extends State<TwoFactorScreen> {
               children: [
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 300),
-                  child: challenge == null
-                      ? const SizedBox(height: 8)
-                      : _SimulatedMessage(challenge: challenge, onFill: _fill),
+                  child: challenge != null && challenge.isSimulated
+                      ? _SimulatedMessage(challenge: challenge, onFill: _fill)
+                      : const SizedBox(height: 8),
                 ),
                 const SizedBox(height: 24),
                 Center(
@@ -222,12 +269,15 @@ class _TwoFactorScreenState extends State<TwoFactorScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                Text(
-                  _intro,
-                  textAlign: TextAlign.center,
-                  style: AppTextStyles.body(
-                    fontSize: 12.5,
-                    color: AppColors.textMute,
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _intro,
+                    textAlign: TextAlign.center,
+                    style: AppTextStyles.body(
+                      fontSize: 12.5,
+                      color: failed ? AppColors.coral : AppColors.textMute,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 24),
@@ -261,23 +311,33 @@ class _TwoFactorScreenState extends State<TwoFactorScreen> {
                   onPressed: ready && _code.text.length == 6 ? _verify : null,
                 ),
                 const SizedBox(height: 8),
-                TextButton(
-                  onPressed: challenge == null || _wait > 0 ? null : _send,
-                  child: Text(
-                    _wait > 0
-                        ? 'Reenviar código en $_wait s'
-                        : 'Reenviar código',
-                    style: AppTextStyles.body(
-                      fontSize: 13,
-                      color: challenge == null || _wait > 0
-                          ? AppColors.textMute
-                          : AppColors.cyan,
-                    ),
-                  ),
+                Builder(
+                  builder: (context) {
+                    final canResend =
+                        failed || (challenge != null && _wait <= 0);
+                    return TextButton(
+                      onPressed: canResend ? _send : null,
+                      child: Text(
+                        failed
+                            ? 'Intentar de nuevo'
+                            : _wait > 0
+                            ? 'Reenviar código en $_wait s'
+                            : 'Reenviar código',
+                        style: AppTextStyles.body(
+                          fontSize: 13,
+                          color: canResend
+                              ? AppColors.cyan
+                              : AppColors.textMute,
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 if (widget.user.twoFactor.hasPhone)
                   TextButton(
-                    onPressed: challenge == null ? null : _switchChannel,
+                    onPressed: challenge == null && !failed
+                        ? null
+                        : _switchChannel,
                     child: Text(
                       _channel == TwoFactorChannel.sms
                           ? 'Recibirlo por correo'
@@ -298,14 +358,20 @@ class _TwoFactorScreenState extends State<TwoFactorScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
-                Text(
-                  'Envío simulado: Firebase manda SMS y correos con códigos '
-                  'solo en el plan pago (Blaze). Por eso el mensaje aparece '
-                  'arriba, dentro de la app.',
-                  textAlign: TextAlign.center,
-                  style: AppTextStyles.mono(fontSize: 10),
-                ),
+                if (challenge != null && challenge.isSimulated) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    challenge.channel == TwoFactorChannel.sms
+                        ? 'Envío simulado: mandar SMS tiene un costo por '
+                              'mensaje, así que el mensaje aparece arriba, '
+                              'dentro de la app.'
+                        : 'Envío simulado: el envío real por correo todavía '
+                              'no está activado, así que el mensaje aparece '
+                              'arriba, dentro de la app.',
+                    textAlign: TextAlign.center,
+                    style: AppTextStyles.mono(fontSize: 10),
+                  ),
+                ],
               ],
             ),
           ),

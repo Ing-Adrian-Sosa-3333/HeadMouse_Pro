@@ -14,6 +14,7 @@ import '../widgets/filter_chips.dart';
 import '../widgets/gradient_button.dart';
 import '../widgets/payment_tile.dart';
 import '../widgets/profile_parts.dart';
+import '../widgets/responsive_columns.dart';
 import '../widgets/screen_title.dart';
 import '../widgets/state_views.dart';
 import '../widgets/status_badge.dart';
@@ -264,20 +265,33 @@ class _PatientBillingState extends State<_PatientBilling> {
             widget.header!,
           ],
           const SizedBox(height: 16),
-          _PlanCard(
-            plan: plan,
-            monthly: tariffs.amountFor(PaymentConcept.premium, plan.segmento),
-            pending: find(PaymentConcept.premium, PaymentStatus.pendiente),
-            onPay: (amount) => _pay(plan, PaymentConcept.premium, amount),
-            onRenewal: (cancel) => _setRenewal(plan, cancel),
-          ),
-          const SizedBox(height: 12),
-          _DeviceCard(
-            price: tariffs.amountFor(PaymentConcept.dispositivo, plan.segmento),
-            paid: find(PaymentConcept.dispositivo, PaymentStatus.aprobado),
-            pending: find(PaymentConcept.dispositivo, PaymentStatus.pendiente),
-            onPay: (amount) => _pay(plan, PaymentConcept.dispositivo, amount),
-            onOpen: _open,
+          ResponsiveColumns(
+            children: [
+              _PlanCard(
+                plan: plan,
+                monthly: tariffs.amountFor(
+                  PaymentConcept.premium,
+                  plan.segmento,
+                ),
+                pending: find(PaymentConcept.premium, PaymentStatus.pendiente),
+                onPay: (amount) => _pay(plan, PaymentConcept.premium, amount),
+                onRenewal: (cancel) => _setRenewal(plan, cancel),
+              ),
+              _DeviceCard(
+                price: tariffs.amountFor(
+                  PaymentConcept.dispositivo,
+                  plan.segmento,
+                ),
+                paid: find(PaymentConcept.dispositivo, PaymentStatus.aprobado),
+                pending: find(
+                  PaymentConcept.dispositivo,
+                  PaymentStatus.pendiente,
+                ),
+                onPay: (amount) =>
+                    _pay(plan, PaymentConcept.dispositivo, amount),
+                onOpen: _open,
+              ),
+            ],
           ),
           const ProfileSectionTitle('Comprobantes'),
           if (payments.isEmpty)
@@ -293,8 +307,8 @@ class _PatientBillingState extends State<_PatientBilling> {
           const SizedBox(height: 14),
           Center(
             child: Text(
-              'Pasarela de pagos simulada (Pagopar · QR Bancard): no se '
-              'cobra dinero real.',
+              'Pagos por transferencia bancaria o en efectivo. El '
+              'administrador los confirma y el comprobante aparece acá.',
               textAlign: TextAlign.center,
               style: AppTextStyles.body(
                 fontSize: 10.5,
@@ -454,6 +468,7 @@ class _PlanCard extends StatelessWidget {
               style: muted.copyWith(color: AppColors.amber),
             )
           else ...[
+            const _AcceptedMethods(),
             const SizedBox(height: 2),
             switch (status) {
               PlanStatus.sinPlan => GradientButton(
@@ -575,8 +590,61 @@ class _DeviceCard extends StatelessWidget {
               'Incluye dispositivo, app y soporte inicial, sin cuotas.',
               style: muted,
             ),
+            const _AcceptedMethods(),
             GhostButton('Pagar el dispositivo', onPressed: () => onPay(price)),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Los medios de pago que se aceptan, para que se vean antes de pagar.
+class _AcceptedMethods extends StatelessWidget {
+  const _AcceptedMethods();
+
+  static const _methods = [
+    (Icons.account_balance_outlined, 'Transferencia'),
+    (Icons.payments_outlined, 'Efectivo'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'Medios de pago: ${_methods.map((m) => m.$2).join(', ')}',
+      excludeSemantics: true,
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            'Pagás con',
+            style: AppTextStyles.body(fontSize: 11, color: AppColors.textMute),
+          ),
+          for (final (icon, label) in _methods)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.overlay,
+                border: Border.all(color: AppColors.line),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 4,
+                children: [
+                  Icon(icon, size: 13, color: AppColors.cyan),
+                  Text(
+                    label,
+                    style: AppTextStyles.body(
+                      fontSize: 11,
+                      color: AppColors.text,
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );

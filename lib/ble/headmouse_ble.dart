@@ -21,13 +21,14 @@ export 'headmouse_protocol.dart';
 
 enum HeadMouseLink { disconnected, connecting, connected }
 
-/// Un HeadMouse Pro encontrado durante la búsqueda.
+/// Un equipo Bluetooth encontrado durante la búsqueda.
 class HeadMouseFound {
   const HeadMouseFound({
     required this.device,
     required this.name,
     this.rssi,
     this.alreadyConnected = false,
+    this.suggested = false,
   });
 
   final BluetoothDevice device;
@@ -37,6 +38,11 @@ class HeadMouseFound {
   /// Ya estaba conectado al teléfono a nivel sistema (no anuncia, pero se
   /// puede usar igual).
   final bool alreadyConnected;
+
+  /// Parece un HeadMouse Pro (anuncia su servicio o su nombre lo dice). La
+  /// búsqueda no descarta los demás: si se le cambió el nombre, se puede
+  /// elegir igual de la lista.
+  final bool suggested;
 
   /// En Android es la MAC; en iOS es un identificador propio del teléfono.
   String get id => device.remoteId.str;
@@ -212,7 +218,7 @@ class HeadMouseBle extends ChangeNotifier {
       throw const HeadMouseException(
         kIsWeb
             ? 'Este navegador no permite conectarse por Bluetooth. Usá '
-            'Chrome o Edge, o la app del teléfono.'
+                  'Chrome o Edge, o la app del teléfono.'
             : 'Bluetooth LE no está disponible en este equipo.',
       );
     }
@@ -222,9 +228,9 @@ class HeadMouseBle extends ChangeNotifier {
     var state = await FlutterBluePlus.adapterState
         .firstWhere((s) => s != BluetoothAdapterState.unknown)
         .timeout(
-      const Duration(seconds: 3),
-      onTimeout: () => FlutterBluePlus.adapterStateNow,
-    );
+          const Duration(seconds: 3),
+          onTimeout: () => FlutterBluePlus.adapterStateNow,
+        );
     if (state == BluetoothAdapterState.off &&
         defaultTargetPlatform == TargetPlatform.android) {
       try {
@@ -239,7 +245,7 @@ class HeadMouseBle extends ChangeNotifier {
       case BluetoothAdapterState.unauthorized:
         throw const HeadMouseException(
           'La app no tiene permiso para usar Bluetooth. Habilitalo en los '
-              'ajustes del teléfono.',
+          'ajustes del teléfono.',
         );
       case BluetoothAdapterState.unavailable:
         throw const HeadMouseException('Este equipo no tiene Bluetooth.');
@@ -263,19 +269,23 @@ class HeadMouseBle extends ChangeNotifier {
       if (!kIsWeb) {
         try {
           // En Android el filtro por servicio se ignora y vuelven todos los
-          // equipos BLE conectados (relojes, auriculares...): se filtra por
-          // nombre, igual que en el escaneo.
+          // equipos BLE conectados (relojes, auriculares...): se sugiere por
+          // nombre, igual que en el escaneo. En iOS el filtro sí se aplica.
+          final filtered = defaultTargetPlatform != TargetPlatform.android;
           final devices = await FlutterBluePlus.systemDevices([_serviceGuid]);
           _systemFound = [
             for (final d in devices)
-              if (_hasHeadMouseName(d.platformName))
+              if (filtered || d.platformName.isNotEmpty)
                 HeadMouseFound(
                   device: d,
-                  name: _nameOf(d),
+                  name: d.platformName.isNotEmpty
+                      ? d.platformName
+                      : headMouseAdvName,
                   alreadyConnected: true,
+                  suggested: filtered || _hasHeadMouseName(d.platformName),
                 ),
           ];
-          _found = _systemFound;
+          _found = _sorted(_systemFound);
           notifyListeners();
         } catch (_) {}
       }
@@ -298,8 +308,9 @@ class HeadMouseBle extends ChangeNotifier {
         );
       } else {
         // Sin filtros en el escaneo: el nombre viaja en la respuesta de
-        // escaneo y el UUID propio no siempre entra en el anuncio. Se filtra
-        // acá abajo en _isHeadMouse.
+        // escaneo y el UUID propio no siempre entra en el anuncio. Se listan
+        // todos los equipos con nombre y se sugieren los que parecen un
+        // HeadMouse (_isHeadMouse).
         await FlutterBluePlus.startScan(
           timeout: const Duration(seconds: 15),
           androidCheckLocationServices: false,
@@ -320,19 +331,47 @@ class HeadMouseBle extends ChangeNotifier {
 
   void _onScanResults(List<ScanResult> results) {
     final systemIds = {for (final f in _systemFound) f.id};
-    final scanned = [
-      for (final r in results)
-        if (_isHeadMouse(r) && !systemIds.contains(r.device.remoteId.str))
-          HeadMouseFound(
-            device: r.device,
-            name: r.advertisementData.advName.isNotEmpty
-                ? r.advertisementData.advName
-                : _nameOf(r.device),
-            rssi: r.rssi,
-          ),
-    ]..sort((a, b) => (b.rssi ?? -999).compareTo(a.rssi ?? -999));
-    _found = [..._systemFound, ...scanned];
+    final scanned = <HeadMouseFound>[];
+    for (final r in results) {
+      if (systemIds.contains(r.device.remoteId.str)) continue;
+      final suggested = _isHeadMouse(r);
+      final name = r.advertisementData.advName.isNotEmpty
+          ? r.advertisementData.advName
+          : r.device.platformName;
+      // Los equipos sin nombre (balizas, teléfonos...) solo agregan ruido.
+      if (name.isEmpty && !suggested) continue;
+      scanned.add(
+        HeadMouseFound(
+          device: r.device,
+          name: name.isNotEmpty ? name : headMouseAdvName,
+          rssi: r.rssi,
+          suggested: suggested,
+        ),
+      );
+    }
+    _found = _sorted([..._systemFound, ...scanned]);
     notifyListeners();
+  }
+
+  /// Sugeridos primero (los ya conectados al teléfono y después por señal).
+  /// Los demás quedan en el orden en que aparecieron, para que no salten de
+  /// lugar mientras el usuario elige.
+  static List<HeadMouseFound> _sorted(List<HeadMouseFound> list) {
+    final suggested = [
+      for (final f in list)
+        if (f.suggested) f,
+    ];
+    suggested.sort((a, b) {
+      if (a.alreadyConnected != b.alreadyConnected) {
+        return a.alreadyConnected ? -1 : 1;
+      }
+      return (b.rssi ?? -999).compareTo(a.rssi ?? -999);
+    });
+    return [
+      ...suggested,
+      for (final f in list)
+        if (!f.suggested) f,
+    ];
   }
 
   static bool _isHeadMouse(ScanResult r) {
@@ -353,16 +392,10 @@ class HeadMouseBle extends ChangeNotifier {
   List<String> _missingUuids(BluetoothService? service) {
     _chars.clear();
     for (final c
-    in service?.characteristics ?? const <BluetoothCharacteristic>[]) {
+        in service?.characteristics ?? const <BluetoothCharacteristic>[]) {
       _chars[c.characteristicUuid.str128.toLowerCase()] = c;
     }
     return _requiredUuids.where((u) => !_chars.containsKey(u)).toList();
-  }
-
-  static String _nameOf(BluetoothDevice d) {
-    if (d.advName.isNotEmpty) return d.advName;
-    if (d.platformName.isNotEmpty) return d.platformName;
-    return headMouseAdvName;
   }
 
   // ======================================================== CONECTAR
@@ -434,10 +467,10 @@ class HeadMouseBle extends ChangeNotifier {
 
   /// Reintenta una operación GATT que Android rechazó por estar ocupado.
   Future<T> _gatt<T>(
-      BluetoothDevice device,
-      Future<T> Function() op, {
-        int attempts = 5,
-      }) async {
+    BluetoothDevice device,
+    Future<T> Function() op, {
+    int attempts = 5,
+  }) async {
     for (var i = 1; ; i++) {
       try {
         return await op();
@@ -451,8 +484,8 @@ class HeadMouseBle extends ChangeNotifier {
   /// Error 133 de Android (`ANDROID_SPECIFIC_ERROR` / `GATT_ERROR`).
   static bool _isAndroidGenericError(Object e) =>
       e is FlutterBluePlusException &&
-          e.platform == ErrorPlatform.android &&
-          e.code == 133;
+      e.platform == ErrorPlatform.android &&
+      e.code == 133;
 
   Future<void> _setupGatt(BluetoothDevice device) async {
     var service = _configService(
@@ -473,15 +506,15 @@ class HeadMouseBle extends ChangeNotifier {
     if (service == null) {
       throw const HeadMouseException(
         'Ese dispositivo no tiene el servicio de configuración del '
-            'HeadMouse Pro. Revisá que tenga cargado el firmware correcto.',
+        'HeadMouse Pro. Revisá que tenga cargado el firmware correcto.',
       );
     }
     if (missing.isNotEmpty) {
       throw HeadMouseException(
         'El firmware no expone todas las características esperadas '
-            '(${missing.length} faltantes). ¿La versión del firmware coincide?\n'
-            'Faltan: ${missing.join(', ')}\n'
-            'Recibidas: ${_chars.keys.join(', ')}',
+        '(${missing.length} faltantes). ¿La versión del firmware coincide?\n'
+        'Faltan: ${missing.join(', ')}\n'
+        'Recibidas: ${_chars.keys.join(', ')}',
       );
     }
 
@@ -497,7 +530,7 @@ class HeadMouseBle extends ChangeNotifier {
     final centroChar = _chars[HeadMouseUuids.sensorCentro];
     if (centroChar != null) {
       final sub = centroChar.onValueReceived.listen(
-            (value) => _onValue(HeadMouseUuids.sensorCentro, value),
+        (value) => _onValue(HeadMouseUuids.sensorCentro, value),
       );
       device.cancelWhenDisconnected(sub);
       try {
@@ -519,9 +552,9 @@ class HeadMouseBle extends ChangeNotifier {
     } catch (_) {}
     mac =
         (macBytes == null ? null : HeadMouseCodec.mac(macBytes)) ??
-            (defaultTargetPlatform == TargetPlatform.android
-                ? device.remoteId.str
-                : mac);
+        (defaultTargetPlatform == TargetPlatform.android
+            ? device.remoteId.str
+            : mac);
 
     // Valores iniciales: cada read() también pasa por _onValue.
     for (final uuid in _notifyUuids) {
@@ -598,7 +631,10 @@ class HeadMouseBle extends ChangeNotifier {
     final c = _requireChar(HeadMouseUuids.configMode);
     try {
       final device = c.device;
-      await _gatt(device, () => c.write(HeadMouseCodec.configModeCommand(enabled)));
+      await _gatt(
+        device,
+        () => c.write(HeadMouseCodec.configModeCommand(enabled)),
+      );
       final confirmed = HeadMouseCodec.configMode(
         await _gatt(device, () => c.read()),
       );
@@ -642,7 +678,7 @@ class HeadMouseBle extends ChangeNotifier {
     if (applied != desired) {
       throw HeadMouseException(
         'El HeadMouse no aplicó la configuración. Tiene: '
-            '${applied ?? 'sin respuesta'}',
+        '${applied ?? 'sin respuesta'}',
       );
     }
     configHistory.add(
@@ -784,7 +820,7 @@ class HeadMouseBle extends ChangeNotifier {
     if (e is TimeoutException) {
       return whileConnecting
           ? 'El HeadMouse no respondió. Verificá que esté encendido y que no '
-          'esté conectado a la computadora.'
+                'esté conectado a la computadora.'
           : 'El HeadMouse no respondió a tiempo.';
     }
     if (_isAndroidGenericError(e)) {
@@ -809,7 +845,7 @@ class HeadMouseBle extends ChangeNotifier {
     if (lower.contains('timeout') || lower.contains('timed out')) {
       return whileConnecting
           ? 'El HeadMouse no respondió. Verificá que esté encendido y que no '
-          'esté conectado a la computadora.'
+                'esté conectado a la computadora.'
           : 'El HeadMouse no respondió a tiempo.';
     }
     return 'Error de Bluetooth: $text';

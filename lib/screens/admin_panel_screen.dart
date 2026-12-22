@@ -7,6 +7,7 @@ import '../theme/app_colors.dart';
 import '../theme/app_decorations.dart';
 import '../theme/app_text_styles.dart';
 import '../widgets/app_bottom_nav.dart';
+import '../widgets/responsive_columns.dart';
 import '../widgets/screen_title.dart';
 import 'admin_audit_screen.dart';
 import 'admin_devices_screen.dart';
@@ -122,46 +123,54 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                 style: AppTextStyles.mono(fontSize: 11, letterSpacing: 0.8),
               ),
               const SizedBox(height: 8),
-              for (final action in actions)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  decoration: glassCardDecoration(radius: 14),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: action.builder == null
-                          ? null
-                          : () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(builder: action.builder!),
-                              );
-                            },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 14,
-                          horizontal: 14,
-                        ),
-                        child: Row(
-                          spacing: 12,
-                          children: [
-                            Icon(action.icon, color: AppColors.cyan, size: 20),
-                            Expanded(
-                              child: Text(
-                                action.label,
-                                style: AppTextStyles.body(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
+              ResponsiveColumns(
+                spacing: 10,
+                children: [
+                  for (final action in actions)
+                    Container(
+                      decoration: glassCardDecoration(radius: 14),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: action.builder == null
+                              ? null
+                              : () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(builder: action.builder!),
+                                  );
+                                },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 14,
+                              horizontal: 14,
                             ),
-                          ],
+                            child: Row(
+                              spacing: 12,
+                              children: [
+                                Icon(
+                                  action.icon,
+                                  color: AppColors.cyan,
+                                  size: 20,
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    action.label,
+                                    style: AppTextStyles.body(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ),
+                ],
+              ),
             ],
           ),
         ),

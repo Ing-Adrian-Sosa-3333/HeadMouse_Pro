@@ -87,6 +87,14 @@ void main() {
       );
     });
 
+    test('CENTRO: dos int32 little-endian, como en actualizarBLECentro()', () {
+      expect(
+        HeadMouseCodec.sensorCentro(int32le([3025, -1415])),
+        const AxisSample(3025, -1415),
+      );
+      expect(HeadMouseCodec.sensorCentro([1, 2, 3, 4]), isNull);
+    });
+
     test('centro = raw - calibrado (ejemplo del documento)', () {
       const raw = AxisSample(3245, -1520);
       const calibrado = AxisSample(220, -105);

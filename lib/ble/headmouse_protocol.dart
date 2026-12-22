@@ -185,11 +185,11 @@ class DeviceConfig {
   @override
   bool operator ==(Object other) =>
       other is DeviceConfig &&
-          other.umbralMovimiento == umbralMovimiento &&
-          other.velocidadMax == velocidadMax &&
-          other.delayMovimiento == delayMovimiento &&
-          other.boton1 == boton1 &&
-          other.boton2 == boton2;
+      other.umbralMovimiento == umbralMovimiento &&
+      other.velocidadMax == velocidadMax &&
+      other.delayMovimiento == delayMovimiento &&
+      other.boton1 == boton1 &&
+      other.boton2 == boton2;
 
   @override
   int get hashCode => Object.hash(
@@ -203,8 +203,8 @@ class DeviceConfig {
   @override
   String toString() =>
       'DeviceConfig(umbral: $umbralMovimiento, velocidad: $velocidadMax, '
-          'delay: $delayMovimiento, boton1: ${boton1.firmwareName}, '
-          'boton2: ${boton2.firmwareName})';
+      'delay: $delayMovimiento, boton1: ${boton1.firmwareName}, '
+      'boton2: ${boton2.firmwareName})';
 }
 
 /// Par de lecturas del acelerómetro (eje X e Y).

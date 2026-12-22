@@ -1,86 +1,96 @@
 import 'package:flutter/material.dart';
 
-import '../l10n/app_strings.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text_styles.dart';
 
-int passwordStrength(String password) {
-  if (password.isEmpty) return 0;
-  var score = 0;
-  if (password.length >= 8) score++;
-  if (RegExp(r'[a-z]').hasMatch(password) &&
-      RegExp(r'[A-Z]').hasMatch(password)) {
-    score++;
-  }
-  if (RegExp(r'\d').hasMatch(password)) score++;
-  if (RegExp(r'[^A-Za-z0-9]').hasMatch(password)) score++;
-  if (password.length < 8) return score.clamp(0, 1);
-  return score;
+/// Requisitos de una contraseña nueva, en el orden en que se muestran.
+enum PasswordRule {
+  length('8 caracteres o más', 'al menos 8 caracteres'),
+  upper('Una mayúscula', 'una mayúscula'),
+  lower('Una minúscula', 'una minúscula'),
+  digit('Un número', 'un número'),
+  symbol('Un símbolo (!, #, @…)', 'un símbolo (!, #, @…)');
+
+  const PasswordRule(this.label, this.missingText);
+
+  /// Texto de la lista que se ve debajo del campo.
+  final String label;
+
+  /// Cómo se nombra en el mensaje de error cuando falta.
+  final String missingText;
+
+  bool isMetBy(String password) => switch (this) {
+    PasswordRule.length => password.length >= 8,
+    PasswordRule.upper => RegExp(r'\p{Lu}', unicode: true).hasMatch(password),
+    PasswordRule.lower => RegExp(r'\p{Ll}', unicode: true).hasMatch(password),
+    PasswordRule.digit => RegExp(r'\d').hasMatch(password),
+    PasswordRule.symbol => RegExp(
+      r'[^\p{L}\p{N}\s]',
+      unicode: true,
+    ).hasMatch(password),
+  };
 }
 
-const _labels = AppStrings.strengthLabels;
+/// Los requisitos que la contraseña todavía no cumple.
+List<PasswordRule> missingPasswordRules(String password) => [
+  for (final rule in PasswordRule.values)
+    if (!rule.isMetBy(password)) rule,
+];
 
+/// Lista de requisitos que se van tildando mientras se escribe la contraseña.
 class PasswordStrengthMeter extends StatelessWidget {
   const PasswordStrengthMeter({super.key, required this.password});
 
   final String password;
 
-  Color _colorFor(int score) => switch (score) {
-    <= 1 => AppColors.coral,
-    2 => AppColors.amber,
-    3 => AppColors.cyan,
-    _ => AppColors.isDark ? Colors.greenAccent : const Color(0xFF15803D),
-  };
+  @override
+  Widget build(BuildContext context) {
+    final ok = AppColors.isDark ? Colors.greenAccent : const Color(0xFF15803D);
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Wrap(
+        spacing: 14,
+        runSpacing: 6,
+        children: [
+          for (final rule in PasswordRule.values)
+            _RuleItem(
+              label: rule.label,
+              met: rule.isMetBy(password),
+              okColor: ok,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RuleItem extends StatelessWidget {
+  const _RuleItem({
+    required this.label,
+    required this.met,
+    required this.okColor,
+  });
+
+  final String label;
+  final bool met;
+  final Color okColor;
 
   @override
   Widget build(BuildContext context) {
-    if (password.isEmpty) return const SizedBox.shrink();
-
-    final score = passwordStrength(password);
-    final color = _colorFor(score);
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 6,
+    final color = met ? okColor : AppColors.textMute;
+    return Semantics(
+      label: '$label: ${met ? 'cumplido' : 'falta'}',
+      excludeSemantics: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 4,
         children: [
-          Row(
-            spacing: 6,
-            children: [
-              for (var i = 0; i < 4; i++)
-                Expanded(
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: i < score ? color : AppColors.line,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-            ],
+          Icon(
+            met ? Icons.check_circle : Icons.radio_button_unchecked,
+            size: 14,
+            color: color,
           ),
-          Text.rich(
-            TextSpan(
-              text: AppStrings.strengthPrefix,
-              children: [
-                TextSpan(
-                  text: _labels[score],
-                  style: TextStyle(color: color, fontWeight: FontWeight.w600),
-                ),
-              ],
-            ),
-            style: AppTextStyles.body(fontSize: 11, color: AppColors.textMute),
-          ),
-          if (score < 4)
-            Text(
-              AppStrings.strengthHint,
-              style: AppTextStyles.body(
-                fontSize: 10.5,
-                color: AppColors.textMute,
-              ),
-            ),
+          Text(label, style: AppTextStyles.body(fontSize: 11, color: color)),
         ],
       ),
     );

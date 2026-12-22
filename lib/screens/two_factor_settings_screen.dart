@@ -146,8 +146,9 @@ class _TwoFactorSettingsScreenState extends State<TwoFactorSettingsScreen> {
                     ),
                   ),
                   const FormFootnote(
-                    'El envío del código es simulado: Firebase manda SMS y '
-                    'correos con códigos solo en el plan pago (Blaze). El '
+                    'Por correo, el código llega a tu bandeja de entrada '
+                    '(o aparece dentro de la app si el envío real todavía '
+                    'no está activado). Por SMS el envío es simulado: el '
                     'código aparece dentro de la app al entrar.',
                   ),
                 ],

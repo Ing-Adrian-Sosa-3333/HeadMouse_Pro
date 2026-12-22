@@ -363,14 +363,15 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // PAGO: comprobantes. La pasarela es simulada: el pago con QR lo
-      // aprueba o rechaza la app; la transferencia y el efectivo quedan
-      // pendientes hasta que el administrador los confirma. Nunca se borran.
+      // PAGO: comprobantes. Se paga por transferencia o en efectivo: el
+      // pagador informa el pago (queda pendiente) y el administrador lo
+      // confirma, o lo registra él mismo. El QR se sacó: los pagos viejos con
+      // 'qr' se siguen leyendo, pero no se crean nuevos. Nunca se borran.
       match /pagos/{payid} {
         function validPayment(d) {
           return d.idPaciente == pid
             && d.concepto in ['premium', 'dispositivo', 'soporte', 'capacitacion']
-            && d.metodo in ['qr', 'transferencia', 'efectivo']
+            && d.metodo in ['transferencia', 'efectivo']
             && d.estado in ['aprobado', 'pendiente', 'rechazado']
             && d.segmento in ['B2C', 'B2B']
             && d.monto is int && d.monto > 0
@@ -392,10 +393,7 @@ service cloud.firestore {
             && validPayment(request.resource.data)
             && request.resource.data.idPagador == request.auth.uid
             && request.resource.data.concepto in ['premium', 'dispositivo']
-            && ((request.resource.data.metodo == 'qr'
-                  && request.resource.data.estado in ['aprobado', 'rechazado'])
-                || (request.resource.data.metodo != 'qr'
-                  && request.resource.data.estado == 'pendiente'))
+            && request.resource.data.estado == 'pendiente'
             && chargedRight(request.resource.data));
         // El administrador confirma o rechaza un pago pendiente.
         allow update: if isAdmin()
@@ -449,8 +447,10 @@ service cloud.firestore {
 
     // PLAN PREMIUM: id = uid del paciente. Quien paga solo lo extiende
     // junto con un pago aprobado de Premium hecho en la misma operación (un
-    // mes como mucho), o cancela y reanuda la renovación. El administrador
-    // registra pagos, da de baja y cambia el segmento.
+    // mes como mucho), o cancela y reanuda la renovación. Sin el QR, sus
+    // pagos siempre quedan pendientes, así que en la práctica lo extiende el
+    // administrador al confirmarlos. El administrador registra pagos, da de
+    // baja y cambia el segmento.
     match /planes/{pid} {
       function paidNow(d) {
         let pago = /databases/$(database)/documents/pacientes/$(pid)/pagos/$(d.ultimoPago);
@@ -536,6 +536,22 @@ service cloud.firestore {
       allow create, update: if isAdmin()
         || (isActiveUser() && isSelf(cid) && profile().rol == 'cuidador');
       allow delete: if false;
+    }
+
+    // CONFIG: interruptores que lee la app, sin datos privados.
+    // `config/verificacion.correoReal` activa el código por correo real y
+    // `recaptchaReal` el reCAPTCHA real (Cloud Functions). Se cambian desde la
+    // consola de Firebase. Se leen sin sesión: el reCAPTCHA va antes de
+    // entrar.
+    match /config/{doc} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // VERIFICACIONES: el hash del código por correo. Solo lo usan las Cloud
+    // Functions; la app no puede leerlo ni escribirlo.
+    match /verificaciones/{uid} {
+      allow read, write: if false;
     }
 
     // AUDITORIA: quién cambió qué y cuándo. Cada uno solo puede firmar

@@ -1,5 +1,3 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
@@ -12,17 +10,18 @@ import '../widgets/form_fields.dart';
 import '../widgets/gradient_button.dart';
 import '../widgets/profile_parts.dart';
 import '../widgets/selectable_tile.dart';
-import '../widgets/status_badge.dart';
 import 'receipt_screen.dart';
 
-/// Cuenta para las transferencias (la misma que figuraba en el diseño).
+/// Cuenta para las transferencias. Son datos de ejemplo: el cobro está
+/// simulado y el código es público, así que no va una cuenta real.
 const _bankDetails = [
-  ('Cuenta', '6191051808'),
-  ('Titular', 'Fernando Adrian Ortiz Sosa'),
-  ('Alias', '+595 991 260 736'),
+  ('Banco', 'Banco de ejemplo'),
+  ('Cuenta', '000-000000-0'),
+  ('Titular', 'HeadMouse Pro (cuenta de ejemplo)'),
 ];
 
-/// Pagar un cargo con la pasarela simulada. Vuelve con el [Payment] creado
+/// Pagar un cargo por transferencia o en efectivo: el pago queda pendiente
+/// hasta que lo confirma el administrador. Vuelve con el [Payment] creado
 /// (o `null` si se fue sin pagar).
 class CheckoutScreen extends StatefulWidget {
   const CheckoutScreen({super.key, required this.charge, required this.plan});
@@ -37,13 +36,9 @@ class CheckoutScreen extends StatefulWidget {
 class _CheckoutScreenState extends State<CheckoutScreen> {
   final _formKey = GlobalKey<FormState>();
   final _reference = TextEditingController();
-  PaymentMethod _method = PaymentMethod.qr;
-  bool _showQr = false;
+  PaymentMethod _method = PaymentMethod.transferencia;
   bool _busy = false;
   Payment? _result;
-
-  /// Orden de la pasarela, para dibujar el QR.
-  final _order = Random().nextInt(1 << 31);
 
   BillingService get _service => BillingService.instance;
 
@@ -71,10 +66,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     }
   }
 
-  void _payQr(bool approved) => _run(
-    () => _service.payWithQr(widget.charge, widget.plan, approved: approved),
-  );
-
   void _submit() {
     if (!_formKey.currentState!.validate()) return;
     _run(
@@ -86,10 +77,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     );
   }
 
-  void _retry() => setState(() {
-    _result = null;
-    _showQr = false;
-  });
+  void _retry() => setState(() => _result = null);
 
   @override
   Widget build(BuildContext context) {
@@ -140,47 +128,21 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 : 'Incluye dispositivo, app y soporte inicial, sin cuotas.',
           ),
           const ProfileSectionTitle('Método de pago'),
-          for (final method in PaymentMethod.values)
+          for (final method in PaymentMethod.offered)
             SelectableTile(
               title: method.label,
-              subtitle: switch (method) {
-                PaymentMethod.qr => 'Procesado por Pagopar · al instante',
-                PaymentMethod.transferencia =>
-                  'Enviá el número de operación para confirmar el pago.',
-                PaymentMethod.efectivo => 'En la tienda física',
-              },
+              subtitle: method == PaymentMethod.transferencia
+                  ? 'Enviá el número de operación para confirmar el pago.'
+                  : 'En la tienda física',
               selected: _method == method,
-              onTap: _busy
-                  ? () {}
-                  : () => setState(() {
-                      _method = method;
-                      _showQr = false;
-                    }),
+              onTap: _busy ? () {} : () => setState(() => _method = method),
               leading: _MethodMark(method),
-              trailing: method == PaymentMethod.qr
-                  ? const StatusBadge(text: 'Al instante')
-                  : null,
               details: method == PaymentMethod.transferencia
                   ? _BankDetails()
                   : null,
             ),
           const SizedBox(height: 6),
           ...switch (_method) {
-            PaymentMethod.qr when _showQr => [
-              _QrPanel(
-                order: _order,
-                amount: charge.amount,
-                busy: _busy,
-                onApprove: () => _payQr(true),
-                onReject: () => _payQr(false),
-              ),
-            ],
-            PaymentMethod.qr => [
-              GradientButton(
-                label: 'Pagar con QR',
-                onPressed: () => setState(() => _showQr = true),
-              ),
-            ],
             PaymentMethod.transferencia => [
               AppTextField(
                 controller: _reference,
@@ -197,7 +159,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 onPressed: _busy ? null : _submit,
               ),
             ],
-            PaymentMethod.efectivo => [
+            // El QR ya no se ofrece (solo aparece en pagos viejos).
+            PaymentMethod.efectivo || PaymentMethod.qr => [
               Text(
                 'Generá la orden y mostrá el número en la tienda. Cuando '
                 'pagues, el administrador registra el pago y el comprobante '
@@ -216,8 +179,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           },
           const SizedBox(height: 16),
           Text(
-            'Pasarela de pagos simulada: no se cobra dinero real. Con el plan '
-            'gratuito de Firebase no se puede conectar Pagopar ni Bancard.',
+            'El pago queda pendiente hasta que el administrador confirma la '
+            'transferencia o recibe el efectivo.',
             textAlign: TextAlign.center,
             style: AppTextStyles.mono(fontSize: 10),
           ),
@@ -336,134 +299,6 @@ class _BankDetails extends StatelessWidget {
   );
 }
 
-/// El QR de la orden y los botones para simular la respuesta del banco.
-class _QrPanel extends StatelessWidget {
-  const _QrPanel({
-    required this.order,
-    required this.amount,
-    required this.busy,
-    required this.onApprove,
-    required this.onReject,
-  });
-
-  final int order;
-  final int amount;
-  final bool busy;
-  final VoidCallback onApprove;
-  final VoidCallback onReject;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(16),
-    decoration: BoxDecoration(
-      color: AppColors.overlay,
-      border: Border.all(color: AppColors.line),
-      borderRadius: BorderRadius.circular(16),
-    ),
-    child: Column(
-      spacing: 10,
-      children: [
-        Text(
-          'Escaneá el código con la app de tu banco',
-          textAlign: TextAlign.center,
-          style: AppTextStyles.body(fontSize: 13, fontWeight: FontWeight.w600),
-        ),
-        Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Semantics(
-            image: true,
-            label: 'Código QR de pago simulado',
-            child: CustomPaint(
-              size: const Size.square(170),
-              painter: _FakeQrPainter(order),
-            ),
-          ),
-        ),
-        Text(
-          'Pagopar · ${formatGs(amount)}',
-          style: AppTextStyles.mono(fontSize: 11, color: AppColors.text),
-        ),
-        const StatusBadge(text: 'Simulado', tone: StatusBadgeTone.mute),
-        Text(
-          'Como no hay un banco real del otro lado, elegí qué responde:',
-          textAlign: TextAlign.center,
-          style: AppTextStyles.body(fontSize: 11.5, color: AppColors.textMute),
-        ),
-        SizedBox(
-          width: double.infinity,
-          child: GradientButton(
-            label: busy ? 'Procesando…' : 'Simular pago aprobado',
-            onPressed: busy ? null : onApprove,
-          ),
-        ),
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton(
-            onPressed: busy ? null : onReject,
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              side: BorderSide(color: AppColors.coral.withValues(alpha: 0.6)),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            child: Text(
-              'Simular pago rechazado',
-              style: AppTextStyles.body(fontSize: 13, color: AppColors.coral),
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-/// Dibuja algo con aspecto de QR (no se puede leer: es una simulación).
-class _FakeQrPainter extends CustomPainter {
-  _FakeQrPainter(this.seed);
-
-  final int seed;
-  static const _cells = 25;
-
-  bool _finder(int x, int y) {
-    for (final (fx, fy) in const [(0, 0), (_cells - 7, 0), (0, _cells - 7)]) {
-      final dx = x - fx, dy = y - fy;
-      if (dx < 0 || dy < 0 || dx > 6 || dy > 6) continue;
-      final ring = max((dx - 3).abs(), (dy - 3).abs());
-      return ring != 2;
-    }
-    return false;
-  }
-
-  bool _nearFinder(int x, int y) =>
-      (x < 8 && y < 8) ||
-      (x >= _cells - 8 && y < 8) ||
-      (x < 8 && y >= _cells - 8);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cell = size.width / _cells;
-    final paint = Paint()..color = Colors.black;
-    final random = Random(seed);
-    for (var y = 0; y < _cells; y++) {
-      for (var x = 0; x < _cells; x++) {
-        final on = _nearFinder(x, y) ? _finder(x, y) : random.nextBool();
-        if (on) {
-          canvas.drawRect(Rect.fromLTWH(x * cell, y * cell, cell, cell), paint);
-        }
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_FakeQrPainter old) => old.seed != seed;
-}
-
 class _ResultView extends StatelessWidget {
   const _ResultView({
     required this.payment,
@@ -506,8 +341,7 @@ class _ResultView extends StatelessWidget {
         Icons.cancel_outlined,
         AppColors.coral,
         'Pago rechazado',
-        'El banco rechazó el pago (simulado). No se cobró nada; podés '
-            'intentar de nuevo.',
+        'El pago fue rechazado. Podés intentar de nuevo.',
       ),
     };
     return Column(

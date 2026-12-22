@@ -135,7 +135,12 @@ class _PatientRegisterScreenState extends State<PatientRegisterScreen> {
                   icon: Icons.mail_outline,
                   keyboardType: TextInputType.emailAddress,
                   capitalization: TextCapitalization.none,
-                  validator: Validators.email,
+                  validator: (v) =>
+                      Validators.email(v) ??
+                      Validators.notOwnEmail(
+                        v,
+                        AuthService.instance.current?.email,
+                      ),
                 ),
                 TextFormField(
                   controller: _password,

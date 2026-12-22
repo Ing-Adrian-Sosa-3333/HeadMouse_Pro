@@ -14,6 +14,7 @@ import '../widgets/gradient_button.dart';
 import '../widgets/info_card.dart';
 import '../widgets/initials_avatar.dart';
 import '../widgets/profile_parts.dart';
+import '../widgets/responsive_columns.dart';
 import '../widgets/screen_title.dart';
 import '../widgets/state_views.dart';
 import '../widgets/status_badge.dart';
@@ -184,57 +185,62 @@ class _CaregiverPatientsScreenState extends State<CaregiverPatientsScreen> {
                   'registrar uno nuevo con el botón de abajo.',
               icon: Icons.people_outline,
             ),
-          for (final a in patients)
-            Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              decoration: glassCardDecoration(radius: 14),
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () => _showPatient(a),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 12,
-                      horizontal: 14,
-                    ),
-                    child: Row(
-                      spacing: 12,
-                      children: [
-                        InitialsAvatar(initialsOf(a.nombrePaciente)),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            spacing: 2,
-                            children: [
-                              Text(
-                                a.nombrePaciente,
-                                style: AppTextStyles.body(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              Text(
-                                a.relation,
-                                style: AppTextStyles.body(
-                                  fontSize: 11,
-                                  color: AppColors.textMute,
-                                ),
-                              ),
-                            ],
-                          ),
+          ResponsiveColumns(
+            spacing: 10,
+            children: [
+              for (final a in patients)
+                Container(
+                  decoration: glassCardDecoration(radius: 14),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => _showPatient(a),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 12,
+                          horizontal: 14,
                         ),
-                        Icon(
-                          Icons.chevron_right,
-                          color: AppColors.textMute,
-                          size: 20,
+                        child: Row(
+                          spacing: 12,
+                          children: [
+                            InitialsAvatar(initialsOf(a.nombrePaciente)),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                spacing: 2,
+                                children: [
+                                  Text(
+                                    a.nombrePaciente,
+                                    style: AppTextStyles.body(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    a.relation,
+                                    style: AppTextStyles.body(
+                                      fontSize: 11,
+                                      color: AppColors.textMute,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              Icons.chevron_right,
+                              color: AppColors.textMute,
+                              size: 20,
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
+            ],
+          ),
+          if (patients.isNotEmpty) const SizedBox(height: 10),
           GhostButton('+ Registrar paciente', onPressed: _registerPatient),
           Text(
             'RESUMEN',

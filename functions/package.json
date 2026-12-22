@@ -1,0 +1,17 @@
+{
+  "name": "headmouse-pro-functions",
+  "description": "Cloud Functions de HeadMouse Pro: código de verificación por correo",
+  "private": true,
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0",
+    "nodemailer": "^10.6.2"
+  }
+}

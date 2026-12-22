@@ -71,7 +71,7 @@ void main() {
       expect(maskPhone('0982 111 222'), '••• ••• 222');
     });
 
-    test('SMS sin teléfono cargado va por correo', () {
+    test('SMS sin teléfono cargado va por correo', () async {
       const noPhone = TwoFactorSettings(channel: TwoFactorChannel.sms);
       expect(noPhone.effectiveChannel, TwoFactorChannel.correo);
       expect(
@@ -85,15 +85,49 @@ void main() {
 
       final service = FakeTwoFactorService();
       expect(
-        service
-            .start(noPhone, email: 'a@b.com', channel: TwoFactorChannel.sms)
-            .channel,
+        (await service.start(
+          noPhone,
+          email: 'a@b.com',
+          channel: TwoFactorChannel.sms,
+        )).channel,
         TwoFactorChannel.correo,
       );
       expect(
-        service.start(_smsUser.twoFactor, email: _smsUser.email).destination,
+        (await service.start(
+          _smsUser.twoFactor,
+          email: _smsUser.email,
+        )).destination,
         '••• ••• 222',
       );
+    });
+
+    test('con correo real la app no conoce el código', () async {
+      final service = FakeTwoFactorService()..realEmail = true;
+      final c = await service.start(_user.twoFactor, email: _user.email);
+      expect(c.isSimulated, isFalse);
+      expect(c.code, isNull);
+      expect(c.lifetime, const Duration(minutes: 10));
+      expect(service.calls, ['enviar correo']);
+
+      expect(await service.verify(c, '000000'), VerifyResult.wrong);
+      expect(c.remainingAttempts, 4);
+      expect(await service.verify(c, '123456'), VerifyResult.ok);
+      expect(await service.verify(c, '123456'), VerifyResult.locked);
+    });
+
+    test('el SMS sigue simulado aunque el correo real esté activo', () async {
+      final service = FakeTwoFactorService()..realEmail = true;
+      final c = await service.start(_smsUser.twoFactor, email: _smsUser.email);
+      expect(c.channel, TwoFactorChannel.sms);
+      expect(c.isSimulated, isTrue);
+      expect(service.calls, isEmpty);
+    });
+
+    test('lee la respuesta de la Cloud Function', () {
+      expect(VerifyResult.fromId('ok'), VerifyResult.ok);
+      expect(VerifyResult.fromId('expired'), VerifyResult.expired);
+      expect(VerifyResult.fromId('locked'), VerifyResult.locked);
+      expect(VerifyResult.fromId('cualquier cosa'), VerifyResult.wrong);
     });
 
     test('el código real tiene 6 dígitos al azar', () {
@@ -144,6 +178,52 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('INICIO'), findsOneWidget);
       expect(service.calls, ['intento c1 ok correo']);
+    });
+
+    testWidgets('con correo real no muestra el código y entra al escribirlo', (
+      tester,
+    ) async {
+      service.realEmail = true;
+      await show(tester, twoFactor(_user));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(
+        find.text(
+          'Te enviamos un código de 6 dígitos por correo a ma•••@correo.com. '
+          'Si no lo ves, revisá la carpeta de spam.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Completar código'), findsNothing);
+      expect(find.textContaining('Envío simulado'), findsNothing);
+
+      await tester.enterText(find.byType(TextField), '123456');
+      await tester.pumpAndSettle();
+      expect(find.text('INICIO'), findsOneWidget);
+      expect(service.calls, ['enviar correo', 'intento c1 ok correo']);
+    });
+
+    testWidgets('si el correo no sale, avisa y deja intentar de nuevo', (
+      tester,
+    ) async {
+      service
+        ..realEmail = true
+        ..sendError =
+            'No se pudo enviar el correo. Probá de nuevo en unos minutos.';
+      await show(tester, twoFactor(_user));
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.text(
+          'No se pudo enviar el correo. Probá de nuevo en unos minutos.',
+        ),
+        findsOneWidget,
+      );
+
+      service.sendError = null;
+      await tester.tap(find.text('Intentar de nuevo'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.textContaining('Te enviamos un código'), findsOneWidget);
+      expect(service.calls, ['enviar correo', 'enviar correo']);
     });
 
     testWidgets('un código equivocado avisa cuántos intentos quedan', (

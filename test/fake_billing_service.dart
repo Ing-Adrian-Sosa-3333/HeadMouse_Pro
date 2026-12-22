@@ -130,26 +130,6 @@ class FakeBillingService extends BillingService {
   Stream<List<Payment>> watchAllPayments() => Stream.value(_sorted(payments));
 
   @override
-  Future<Payment> payWithQr(
-    Charge charge,
-    PremiumPlan plan, {
-    required bool approved,
-  }) async {
-    calls.add(
-      'qr ${charge.patientUid} ${charge.concept.id} ${charge.amount} '
-      '${approved ? 'aprobado' : 'rechazado'}',
-    );
-    return _payment(
-      charge,
-      PaymentMethod.qr,
-      approved ? PaymentStatus.aprobado : PaymentStatus.rechazado,
-      until: approved && charge.concept == PaymentConcept.premium
-          ? plan.nextDueAfterPayment()
-          : null,
-    );
-  }
-
-  @override
   Future<Payment> submitPayment(
     Charge charge, {
     required PaymentMethod method,

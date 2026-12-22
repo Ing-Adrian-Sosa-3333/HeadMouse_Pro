@@ -1,11 +1,12 @@
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'firebase_options.dart';
+import 'navigation/app_frame.dart';
 import 'navigation/session_guard.dart';
 import 'screens/login_screen.dart';
 import 'services/device_service.dart';
+import 'services/telemetry_service.dart';
 import 'theme/app_theme.dart';
 
 Future<void> main() async {
@@ -21,6 +22,8 @@ Future<void> main() async {
   }
   // Registra en Firestore cuándo se conecta cada HeadMouse.
   DeviceSync.start();
+  // Sube la telemetría en vivo a Realtime Database.
+  TelemetrySync.start();
   runApp(const MyApp());
 }
 
@@ -68,7 +71,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       navigatorKey: SessionGuard.navigatorKey,
       debugShowCheckedModeBanner: false,
       theme: _theme.themeData,
-      builder: (context, child) => _WebFrame(
+      // En la web con pantalla ancha: menú lateral y más ancho (AppFrame).
+      builder: (context, child) => AppFrame(
         child: MediaQuery.withClampedTextScaling(
           minScaleFactor: 1.0,
           maxScaleFactor: 1.5,
@@ -76,41 +80,6 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         ),
       ),
       home: const LoginScreen(),
-    );
-  }
-}
-
-/// En la web, en pantallas anchas, muestra la app centrada con el ancho de un
-/// teléfono en vez de estirarla a todo el navegador.
-class _WebFrame extends StatelessWidget {
-  const _WebFrame({required this.child});
-
-  final Widget child;
-
-  static const _width = 480.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    if (!kIsWeb || media.size.width < _width + 120) return child;
-    final background = Theme.of(context).scaffoldBackgroundColor;
-    return ColoredBox(
-      color: Color.alphaBlend(Colors.black.withValues(alpha: 0.3), background),
-      child: Center(
-        child: DecoratedBox(
-          decoration: const BoxDecoration(
-            boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 32)],
-          ),
-          child: SizedBox(
-            width: _width,
-            height: media.size.height,
-            child: MediaQuery(
-              data: media.copyWith(size: Size(_width, media.size.height)),
-              child: child,
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

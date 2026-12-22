@@ -61,11 +61,28 @@ class Validators {
   static String? loginPassword(String? value) =>
       (value == null || value.isEmpty) ? AppStrings.passwordRequired : null;
 
+  /// Contraseña de una cuenta nueva: 8 caracteres o más, con mayúscula,
+  /// minúscula, número y símbolo. El mensaje dice exactamente qué falta.
   static String? newPassword(String? value) {
     if (value == null || value.isEmpty) return AppStrings.passwordRequired;
-    if (value.length < 8) return AppStrings.passwordTooShort;
-    if (passwordStrength(value) < 2) return AppStrings.passwordTooWeak;
-    return null;
+    final missing = [
+      for (final rule in missingPasswordRules(value)) rule.missingText,
+    ];
+    if (missing.isEmpty) return null;
+    final list = missing.length == 1
+        ? missing.single
+        : '${missing.sublist(0, missing.length - 1).join(', ')} '
+              'y ${missing.last}';
+    return 'La contraseña necesita $list.';
+  }
+
+  /// Cada cuenta necesita su propio correo: quien da de alta a otro usuario
+  /// no puede usar el de su propia cuenta.
+  static String? notOwnEmail(String? value, String? ownEmail) {
+    if (value == null || ownEmail == null || ownEmail.isEmpty) return null;
+    return value.trim().toLowerCase() == ownEmail.trim().toLowerCase()
+        ? AppStrings.ownEmail
+        : null;
   }
 
   static String? Function(String?) confirmPassword(String Function() original) {

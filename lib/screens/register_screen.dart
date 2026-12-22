@@ -107,7 +107,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!mounted) return;
     setState(() => _isRegistering = false);
 
-    // Antes de entrar se verifica el correo con un código (simulado).
+    // Antes de entrar se verifica el correo con un código.
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(

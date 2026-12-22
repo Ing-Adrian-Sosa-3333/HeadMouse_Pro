@@ -104,8 +104,8 @@ class ReceiptScreen extends StatelessWidget {
               ],
               const SizedBox(height: 18),
               Text(
-                'Comprobante emitido por la pasarela de pagos simulada de '
-                'HeadMouse Pro. No es una factura legal.',
+                'Comprobante emitido por HeadMouse Pro. No es una factura '
+                'legal.',
                 textAlign: TextAlign.center,
                 style: AppTextStyles.mono(fontSize: 10),
               ),

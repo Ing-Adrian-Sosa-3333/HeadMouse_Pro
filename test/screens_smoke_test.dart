@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:headmouse_pro/main.dart';
+import 'package:headmouse_pro/navigation/app_frame.dart';
 import 'package:headmouse_pro/navigation/nav_items.dart';
 import 'package:headmouse_pro/screens/access_history_screen.dart';
 import 'package:headmouse_pro/screens/admin_assignments_screen.dart';
@@ -54,6 +55,7 @@ import 'package:headmouse_pro/services/auth_service.dart';
 import 'package:headmouse_pro/services/billing_service.dart';
 import 'package:headmouse_pro/services/care_service.dart';
 import 'package:headmouse_pro/services/device_service.dart';
+import 'package:headmouse_pro/services/recaptcha_service.dart';
 import 'package:headmouse_pro/services/records_service.dart';
 import 'package:headmouse_pro/services/session_service.dart';
 import 'package:headmouse_pro/services/two_factor_service.dart';
@@ -64,6 +66,7 @@ import 'fake_attachment_service.dart';
 import 'fake_billing_service.dart';
 import 'fake_care_service.dart';
 import 'fake_device_service.dart';
+import 'fake_recaptcha_service.dart';
 import 'fake_records_service.dart';
 import 'fake_session_service.dart';
 import 'fake_two_factor_service.dart';
@@ -292,6 +295,7 @@ void main() {
     AttachmentService.instance = FakeAttachmentService();
     FileAccess.instance = FakeFileAccess();
     SessionService.instance = FakeSessionService();
+    RecaptchaService.instance = FakeRecaptchaService();
   });
   tearDown(() => AppTheme.instance.setMode(ThemeMode.dark));
 
@@ -334,6 +338,80 @@ void main() {
       }
     }
   }
+  // La web en una computadora: menú lateral y columnas (AppFrame).
+  for (final entry in _screens.entries) {
+    testWidgets('${entry.key} · computadora', (tester) async {
+      tester.view.physicalSize = const Size(1366, 768);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.instance.themeData,
+          builder: (context, child) => AppFrame(enabled: true, child: child!),
+          home: Builder(
+            builder: (context) {
+              _ctx = context;
+              return entry.value();
+            },
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(tester.takeException(), isNull);
+      // La barra de abajo nunca se dibuja en la computadora.
+      expect(find.byType(BottomNavigationBar), findsNothing);
+    });
+  }
+
+  testWidgets('computadora: la barra pasa al menú lateral y navega', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1366, 768);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.instance.themeData,
+        builder: (context, child) => AppFrame(enabled: true, child: child!),
+        home: const AdminPanelScreen(),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    final labels = [for (final item in adminNavItems()) item.label];
+    for (final label in labels) {
+      expect(find.text(label), findsWidgets);
+    }
+    await tester.tap(find.text(labels[1]).first);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(AdminPanelScreen), findsNothing);
+  });
+
+  testWidgets('computadora: el login muestra la presentación al costado', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1366, 768);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.instance.themeData,
+        builder: (context, child) => AppFrame(enabled: true, child: child!),
+        home: const LoginScreen(),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Tecnología que se adapta a vos.'), findsWidgets);
+    expect(tester.getSize(find.byType(LoginScreen)).width, AppFrame.authWidth);
+  });
+
   testWidgets('la app entera arranca (MyApp)', (tester) async {
     await tester.pumpWidget(const MyApp());
     expect(find.byType(LoginScreen), findsOneWidget);

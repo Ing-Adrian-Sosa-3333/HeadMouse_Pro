@@ -4,13 +4,11 @@
 // - Plan Premium        → `planes/{idPaciente}`
 // - Pagos y comprobantes → `pacientes/{idPaciente}/pagos/{id}`
 //
-// La pasarela de pagos es SIMULADA. El proyecto usa el plan gratuito de
-// Firebase (Spark), que no permite Cloud Functions ni guardar las claves
-// privadas de Pagopar o Bancard. Por eso el pago con QR se aprueba o rechaza
-// desde la misma app ("Simular pago aprobado"), y la transferencia y el
-// efectivo quedan pendientes hasta que el administrador los confirma. Todo lo
-// demás es real: el plan, los vencimientos, los comprobantes y la auditoría
-// quedan guardados en Firestore. Nada se borra.
+// Se paga por transferencia o en efectivo: el pago queda pendiente hasta que
+// el administrador lo confirma (o lo registra él mismo si lo recibió). No
+// hay pasarela de pagos; el QR (Pagopar/Bancard) se sacó y solo queda en los
+// comprobantes viejos. El plan, los vencimientos, los comprobantes y la
+// auditoría quedan guardados en Firestore. Nada se borra.
 
 import 'dart:math';
 
@@ -106,6 +104,9 @@ enum PaymentMethod implements Choice {
 
   static PaymentMethod fromId(Object? id) =>
       values.firstWhere((m) => m.id == id, orElse: () => efectivo);
+
+  /// Los que se aceptan hoy. El QR quedó solo para mostrar pagos viejos.
+  static const offered = [transferencia, efectivo];
 }
 
 enum PaymentStatus {
@@ -426,14 +427,6 @@ abstract class BillingService {
   /// Solo el administrador: los pagos de todos, el más nuevo primero.
   Stream<List<Payment>> watchAllPayments();
 
-  /// Pasarela simulada: el pago con QR se aprueba o se rechaza al instante.
-  /// Si se aprueba un Plan Premium, el plan se extiende un mes.
-  Future<Payment> payWithQr(
-    Charge charge,
-    PremiumPlan plan, {
-    required bool approved,
-  });
-
   /// Transferencia o efectivo: queda pendiente hasta que el administrador
   /// lo confirme.
   Future<Payment> submitPayment(
@@ -478,8 +471,6 @@ class FirestoreBillingService extends BillingService {
       _db.collection('planes');
   CollectionReference<Map<String, dynamic>> _payments(String uid) =>
       _db.collection('pacientes/$uid/pagos');
-
-  final _random = Random.secure();
 
   Stream<T> _guard<T>(Stream<T> Function() build) {
     try {
@@ -694,25 +685,6 @@ class FirestoreBillingService extends BillingService {
     await batch.commit();
     return payment;
   });
-
-  String _gatewayReference() =>
-      'PGP-${List.generate(8, (_) => _random.nextInt(10)).join()}';
-
-  @override
-  Future<Payment> payWithQr(
-    Charge charge,
-    PremiumPlan plan, {
-    required bool approved,
-  }) => _create(
-    charge,
-    plan,
-    method: PaymentMethod.qr,
-    status: approved ? PaymentStatus.aprobado : PaymentStatus.rechazado,
-    referencia: _gatewayReference(),
-    accion: approved
-        ? 'Pagó ${charge.concept.label} de ${charge.patientName}'
-        : 'Pago rechazado: ${charge.concept.label} de ${charge.patientName}',
-  );
 
   @override
   Future<Payment> submitPayment(

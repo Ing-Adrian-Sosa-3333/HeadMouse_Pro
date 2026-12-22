@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<!--
+  Casilla real de reCAPTCHA v2 ("No soy un robot") de HeadMouse Pro.
+
+  La app la muestra en un marco (web) o en una vista web (Android) y recibe
+  la respuesta por mensaje. La respuesta la valida la Cloud Function
+  `verificarRecaptcha` con la clave secreta.
+
+  Se publica en https://headmousepro.com.py/app/recaptcha.html
+  (con `flutter run -d chrome`, en http://localhost:<puerto>/recaptcha.html).
+-->
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Verificación · HeadMouse Pro</title>
+  <style>
+    html, body { margin: 0; background: transparent; }
+    body {
+      display: flex;
+      justify-content: center;
+      padding: 6px 0;
+      font-family: Arial, sans-serif;
+    }
+    /* La casilla de Google mide 304 × 78 px y no se achica sola. */
+    #casilla { width: 304px; flex-shrink: 0; transform-origin: top center; }
+    #aviso { display: none; margin: 16px; color: #e8664f; font-size: 14px; text-align: center; }
+  </style>
+  <script>
+    // Clave DEL SITIO de reCAPTCHA (es pública, por eso va acá).
+    // La clave SECRETA nunca va en el código: se carga en Firebase con
+    //   firebase functions:secrets:set RECAPTCHA_SECRET
+    var CLAVE_DEL_SITIO = '6LcPOTwuAAAAAGj9dvydGsxnudJwjHX_sLGZj-ut';
+
+    // Le pasa el resultado a la app: en Android por el canal "Recaptcha" de
+    // la vista web; en la web, a la página que contiene este marco.
+    function avisar(mensaje) {
+      if (window.Recaptcha && window.Recaptcha.postMessage) {
+        window.Recaptcha.postMessage(JSON.stringify(mensaje));
+      }
+      if (window.parent !== window) {
+        mensaje.fuente = 'headmouse-recaptcha';
+        window.parent.postMessage(mensaje, window.location.origin);
+      }
+    }
+
+    // Si el marco es más angosto que la casilla (celulares chicos), la
+    // achica para que no se salga por los lados.
+    function ajustar() {
+      var escala = Math.min(1, document.documentElement.clientWidth / 304);
+      document.getElementById('casilla').style.transform =
+        escala < 1 ? 'scale(' + escala + ')' : '';
+    }
+    window.addEventListener('resize', ajustar);
+    document.addEventListener('DOMContentLoaded', ajustar);
+
+    function cargar() {
+      if (CLAVE_DEL_SITIO.indexOf('PEGAR') === 0) {
+        document.getElementById('aviso').style.display = 'block';
+        avisar({ tipo: 'error', detalle: 'sin-clave' });
+        return;
+      }
+      var claro = new URLSearchParams(location.search).get('tema') === 'claro';
+      grecaptcha.render('casilla', {
+        sitekey: CLAVE_DEL_SITIO,
+        theme: claro ? 'light' : 'dark',
+        callback: function (token) { avisar({ tipo: 'token', token: token }); },
+        'expired-callback': function () { avisar({ tipo: 'vencido' }); },
+        'error-callback': function () { avisar({ tipo: 'error' }); }
+      });
+    }
+  </script>
+  <script src="https://www.google.com/recaptcha/api.js?onload=cargar&render=explicit&hl=es" async defer></script>
+</head>
+<body>
+  <div id="casilla"></div>
+  <p id="aviso">Falta configurar la clave de reCAPTCHA en web/recaptcha.html.</p>
+</body>
+</html>
