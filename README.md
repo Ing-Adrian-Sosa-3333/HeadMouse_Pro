@@ -22,7 +22,8 @@
 
 # ¿Cómo se debe de usar?
 
-<img width="1672" height="941" alt="Sistema de Asistencia Manos Libres para el control del cursor en ordenadores (1)" src="https://github.com/user-attachments/assets/2303e119-4a9b-4433-a38f-49b03e143bae" />
+<img width="1672" height="941" alt="Sistema de Asistencia Manos Libres para el control del cursor en ordenadores - 2" src="https://github.com/user-attachments/assets/f6a644a0-d378-43f5-ba79-3129428dfa7c" />
+
 
 # Rangos de movimientos de Izquierda y Derecha
 
