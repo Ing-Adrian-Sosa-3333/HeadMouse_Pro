@@ -1,7 +1,9 @@
 /*
+   HeadMouse Pro - Firmware ESP32-C3
+   Versión con enlace BLE protegido (Secure Connections + PIN + bonding)
+
    https://www.uuidgenerator.net/
 */
-
 #include <Wire.h>
 #include <BleMouse.h>
 #include <MPU6050.h>
@@ -17,40 +19,66 @@
 #include <BLEServer.h>
 #include <BLEUtils.h>
 #include <BLE2902.h>
+#include <BLESecurity.h>
+
+// ======================================================
+// SEGURIDAD DEL ENLACE BLE
+// ======================================================
+//
+// LE Secure Connections (ECDH P-256) + passkey estática + bonding.
+// El dispositivo no tiene pantalla ni teclado, así que "muestra"
+// un PIN fijo impreso en la etiqueta. El teléfono y la PC lo piden
+// la primera vez que se emparejan; después la clave queda guardada
+// (bonding) y las conexiones siguientes se cifran solas (AES-CCM).
+
+const uint32_t PIN_EMPAREJAMIENTO = 304050;
+
+// Permisos: solo con enlace cifrado y autenticado (MITM)
+const esp_gatt_perm_t PERM_LECTURA_SEGURA = ESP_GATT_PERM_READ_ENC_MITM;
+const esp_gatt_perm_t PERM_ESCRITURA_SEGURA = ESP_GATT_PERM_WRITE_ENC_MITM;
+const esp_gatt_perm_t PERM_LECT_ESCR_SEGURA =
+    ESP_GATT_PERM_READ_ENC_MITM | ESP_GATT_PERM_WRITE_ENC_MITM;
+
+// Descriptor de notificaciones (CCCD) protegido: sin esto, un
+// teléfono no vinculado podría suscribirse y recibir la telemetría.
+BLE2902 *crearCCCDSeguro() {
+  BLE2902 *descriptor = new BLE2902();
+  descriptor->setAccessPermissions(PERM_LECT_ESCR_SEGURA);
+  return descriptor;
+}
 
 // ======================================================
 // UUID DEL SERVICIO HEADMOUSE_PRO
 // ======================================================
 
-#define SERVICE_UUID              "a1fa9db1-821e-4b8b-bc99-ac78ef017e1e"
+#define SERVICE_UUID "a1fa9db1-821e-4b8b-bc99-ac78ef017e1e"
 
 // Leer porcentaje batería
-#define BATTERY_UUID              "1e0d5187-8d4d-41a9-a72d-47634f08e598"
+#define BATTERY_UUID "1e0d5187-8d4d-41a9-a72d-47634f08e598"
 
 // Leer AX y AY originales
-#define SENSOR_RAW_UUID           "c15d05d6-0cdf-48ce-a00f-145591116dfa"
+#define SENSOR_RAW_UUID "c15d05d6-0cdf-48ce-a00f-145591116dfa"
 
 // Leer AX y AY después de calibración
-#define SENSOR_CALIBRADO_UUID     "a1c7b6d8-8afc-492b-8a8c-0ac2a9eda796"
+#define SENSOR_CALIBRADO_UUID "a1c7b6d8-8afc-492b-8a8c-0ac2a9eda796"
 
 // Estado MPU6050
-#define SENSOR_STATUS_UUID        "839327bd-a162-4672-93b6-4994b77cd80d"
+#define SENSOR_STATUS_UUID "839327bd-a162-4672-93b6-4994b77cd80d"
 
 // Leer MAC BLE
-#define MAC_UUID                  "e62a626a-574e-4991-b4e3-f74d4b13f135"
+#define MAC_UUID "e62a626a-574e-4991-b4e3-f74d4b13f135"
 
 // Leer/escribir configuración
-#define CONFIG_UUID               "d49e7f5f-6099-4ede-ad3a-5d2c9adf8572"
+#define CONFIG_UUID "d49e7f5f-6099-4ede-ad3a-5d2c9adf8572"
 
 // Solicitar calibración manual
-#define CALIBRATE_UUID            "2a2a0501-645d-4a4e-9d8f-5eb88d3095ba"
+#define CALIBRATE_UUID "2a2a0501-645d-4a4e-9d8f-5eb88d3095ba"
 
 // Activar/desactivar modo configuración
-#define CONFIG_MODE_UUID          "a8dbb497-199e-4a57-a8a9-be03415baf36"
+#define CONFIG_MODE_UUID "a8dbb497-199e-4a57-a8a9-be03415baf36"
 
 // Leer centro de calibración (centroAX, centroAY)
-#define SENSOR_CENTRO_UUID        "348a3921-f000-4239-b2c8-42e930879839"
-
+#define SENSOR_CENTRO_UUID "348a3921-f000-4239-b2c8-42e930879839"
 
 // =========================
 // CARACTERÍSTICAS BLE
@@ -68,7 +96,6 @@ BLECharacteristic *pCalibrateCharacteristic = nullptr;
 BLECharacteristic *pConfigModeCharacteristic = nullptr;
 BLECharacteristic *pSensorCentroCharacteristic = nullptr;
 
-
 // =========================
 // OBJETOS
 // =========================
@@ -81,7 +108,6 @@ MPU6050 mpu;
 // si el dispositivo se apaga o se reinicia.
 Preferences preferences;
 
-
 // =========================
 // PINES
 // =========================
@@ -92,6 +118,14 @@ const int buttonPin2 = 5;
 const int PIN_BATERIA = 0;
 
 const int LED_PIN = 8;
+
+// LEDs externos (pin -> resistencia 220-330 ohm -> LED -> GND)
+// HIGH = prendido
+const int LED_CALIBRACION = 3;  // LED 1: parpadea calibrando, fijo al terminar
+const int LED_CONEXION = 4;     // LED 2: fijo con cliente, parpadea sin cliente
+
+const unsigned long PARPADEO_CALIBRACION_MS = 100;  // rápido
+const unsigned long PARPADEO_CONEXION_MS = 500;     // lento
 
 // =========================
 // CONFIGURACIÓN BATERÍA
@@ -110,7 +144,6 @@ unsigned long tiempoAnteriorBateria = 0;
 
 int porcentajeBateria = 0;
 
-
 // =========================
 // CONFIGURACIÓN MOVIMIENTO
 // =========================
@@ -128,7 +161,6 @@ int UMBRAL_MOVIMIENTO = 3;
 // Suavizado
 int DELAY_MOVIMIENTO = 13;
 
-
 // =========================
 // ASIGNACIÓN DE BOTONES
 // =========================
@@ -138,7 +170,6 @@ int DELAY_MOVIMIENTO = 13;
 uint8_t BOTON_1_ACCION = MOUSE_LEFT;
 uint8_t BOTON_2_ACCION = MOUSE_RIGHT;
 
-
 // =========================
 // CALIBRACIÓN MPU6050
 // =========================
@@ -147,7 +178,6 @@ long centroAX = 0;
 long centroAY = 0;
 
 const int MUESTRAS_CALIBRACION = 200;
-
 
 // =========================
 // DATOS DEL SENSOR
@@ -162,7 +192,6 @@ int16_t ultimoAY = 0;
 
 long ultimoAXCalibrado = 0;
 long ultimoAYCalibrado = 0;
-
 
 // =========================
 // ESTADO MPU6050
@@ -180,7 +209,6 @@ volatile bool calibracionManualSolicitada = false;
 
 volatile bool calibrando = false;
 
-
 // =========================
 // MODO CONFIGURACIÓN
 // =========================
@@ -192,13 +220,11 @@ volatile bool calibrando = false;
 
 volatile bool modoConfiguracion = false;
 
-
 // =========================
 // MAC BLE
 // =========================
 
 String macBLE = "";
-
 
 // =========================
 // ENVÍO SENSOR A FLUTTER
@@ -232,6 +258,9 @@ void cargarConfiguracionLocal();
 
 void guardarConfiguracionLocal();
 
+void actualizarLedConexion();
+
+void parpadearLedCalibracion();
 
 // ======================================================
 // CONFIGURACIÓN LOCAL EN MEMORIA
@@ -246,195 +275,86 @@ void guardarConfiguracionLocal();
 //
 
 void cargarConfiguracionLocal() {
+  preferences.begin("headmouse", true);
 
-  preferences.begin(
-    "headmouse",
-    true
-  );
+  int umbralGuardado = preferences.getInt("umbral", UMBRAL_MOVIMIENTO);
 
+  int velocidadGuardada = preferences.getInt("velmax", VELOCIDAD_MAX);
 
-  int umbralGuardado =
-    preferences.getInt(
-      "umbral",
-      UMBRAL_MOVIMIENTO
-    );
+  int delayGuardado = preferences.getInt("delay", DELAY_MOVIMIENTO);
 
+  uint8_t boton1Guardado = preferences.getUChar("boton1", BOTON_1_ACCION);
 
-  int velocidadGuardada =
-    preferences.getInt(
-      "velmax",
-      VELOCIDAD_MAX
-    );
-
-
-  int delayGuardado =
-    preferences.getInt(
-      "delay",
-      DELAY_MOVIMIENTO
-    );
-
-
-  uint8_t boton1Guardado =
-    preferences.getUChar(
-      "boton1",
-      BOTON_1_ACCION
-    );
-
-
-  uint8_t boton2Guardado =
-    preferences.getUChar(
-      "boton2",
-      BOTON_2_ACCION
-    );
-
+  uint8_t boton2Guardado = preferences.getUChar("boton2", BOTON_2_ACCION);
 
   preferences.end();
-
 
   // Solo recupero valores válidos.
 
-  if (
-    umbralGuardado >= 3 &&
-    umbralGuardado <= 6
-  ) {
-
-    UMBRAL_MOVIMIENTO =
-      umbralGuardado;
+  if (umbralGuardado >= 3 && umbralGuardado <= 6) {
+    UMBRAL_MOVIMIENTO = umbralGuardado;
   }
 
-
-  if (
-    velocidadGuardada >= 1 &&
-    velocidadGuardada <= 20
-  ) {
-
-    VELOCIDAD_MAX =
-      velocidadGuardada;
+  if (velocidadGuardada >= 1 && velocidadGuardada <= 20) {
+    VELOCIDAD_MAX = velocidadGuardada;
   }
 
-
-  if (
-    delayGuardado >= 7 &&
-    delayGuardado <= 16
-  ) {
-
-    DELAY_MOVIMIENTO =
-      delayGuardado;
+  if (delayGuardado >= 7 && delayGuardado <= 16) {
+    DELAY_MOVIMIENTO = delayGuardado;
   }
 
-
-  if (
-    botonValido(
-      boton1Guardado
-    )
-  ) {
-
-    BOTON_1_ACCION =
-      boton1Guardado;
+  if (botonValido(boton1Guardado)) {
+    BOTON_1_ACCION = boton1Guardado;
   }
 
-
-  if (
-    botonValido(
-      boton2Guardado
-    )
-  ) {
-
-    BOTON_2_ACCION =
-      boton2Guardado;
+  if (botonValido(boton2Guardado)) {
+    BOTON_2_ACCION = boton2Guardado;
   }
 
-
-  Serial.println(
-    "Configuración local recuperada"
-  );
+  Serial.println("Configuración local recuperada");
 
   Serial.print("Umbral: ");
-  Serial.println(
-    UMBRAL_MOVIMIENTO
-  );
+  Serial.println(UMBRAL_MOVIMIENTO);
 
   Serial.print("Velocidad: ");
-  Serial.println(
-    VELOCIDAD_MAX
-  );
+  Serial.println(VELOCIDAD_MAX);
 
   Serial.print("Delay: ");
-  Serial.println(
-    DELAY_MOVIMIENTO
-  );
+  Serial.println(DELAY_MOVIMIENTO);
 
   Serial.print("Botón 1: ");
-  Serial.println(
-    BOTON_1_ACCION
-  );
+  Serial.println(BOTON_1_ACCION);
 
   Serial.print("Botón 2: ");
-  Serial.println(
-    BOTON_2_ACCION
-  );
+  Serial.println(BOTON_2_ACCION);
 }
 
-
 void guardarConfiguracionLocal() {
+  preferences.begin("headmouse", false);
 
-  preferences.begin(
-    "headmouse",
-    false
-  );
+  preferences.putInt("umbral", UMBRAL_MOVIMIENTO);
 
+  preferences.putInt("velmax", VELOCIDAD_MAX);
 
-  preferences.putInt(
-    "umbral",
-    UMBRAL_MOVIMIENTO
-  );
+  preferences.putInt("delay", DELAY_MOVIMIENTO);
 
+  preferences.putUChar("boton1", BOTON_1_ACCION);
 
-  preferences.putInt(
-    "velmax",
-    VELOCIDAD_MAX
-  );
-
-
-  preferences.putInt(
-    "delay",
-    DELAY_MOVIMIENTO
-  );
-
-
-  preferences.putUChar(
-    "boton1",
-    BOTON_1_ACCION
-  );
-
-
-  preferences.putUChar(
-    "boton2",
-    BOTON_2_ACCION
-  );
-
+  preferences.putUChar("boton2", BOTON_2_ACCION);
 
   preferences.end();
 
-
-  Serial.println(
-    "Configuración guardada en memoria local"
-  );
+  Serial.println("Configuración guardada en memoria local");
 }
-
 
 // ======================================================
 // VALIDAR BOTÓN
 // ======================================================
 
 bool botonValido(uint8_t boton) {
-
-  return boton == MOUSE_LEFT ||
-         boton == MOUSE_RIGHT ||
-         boton == MOUSE_BACK ||
+  return boton == MOUSE_LEFT || boton == MOUSE_RIGHT || boton == MOUSE_BACK ||
          boton == MOUSE_FORWARD;
 }
-
 
 // ======================================================
 // CALLBACK CONFIGURACIÓN DESDE FLUTTER
@@ -456,166 +376,98 @@ bool botonValido(uint8_t boton) {
 // 16 = MOUSE_FORWARD
 //
 
-class ConfigCallbacks :
-  public BLECharacteristicCallbacks {
+class ConfigCallbacks : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic *pCharacteristic) override {
+    // Por seguridad, la configuración solamente puede cambiar
+    // cuando yo activo el modo configuración desde Flutter.
+    if (!modoConfiguracion) {
+      Serial.println("Cambio de configuración rechazado: modo configuración desactivado");
 
-    void onWrite(
-      BLECharacteristic *pCharacteristic
-    ) override {
-
-      // Por seguridad, la configuración solamente puede cambiar
-      // cuando yo activo el modo configuración desde Flutter.
-      if (
-        !modoConfiguracion
-      ) {
-
-        Serial.println(
-          "Cambio de configuración rechazado: modo configuración desactivado"
-        );
-
-        return;
-      }
-
-
-      auto value =
-        pCharacteristic->getValue();
-
-      if (value.length() < 5) {
-
-        Serial.println(
-          "Configuración BLE incompleta"
-        );
-
-        return;
-      }
-
-
-      // =========================
-      // UMBRAL
-      // =========================
-
-      int nuevoUmbral =
-        (uint8_t)value[0];
-
-      if (
-        nuevoUmbral >= 3 &&
-        nuevoUmbral <= 6
-      ) {
-
-        UMBRAL_MOVIMIENTO =
-          nuevoUmbral;
-      }
-
-
-      // =========================
-      // VELOCIDAD
-      // =========================
-
-      int nuevaVelocidad =
-        (uint8_t)value[1];
-
-      if (
-        nuevaVelocidad >= 1 &&
-        nuevaVelocidad <= 20
-      ) {
-
-        VELOCIDAD_MAX =
-          nuevaVelocidad;
-      }
-
-
-      // =========================
-      // DELAY
-      // =========================
-
-      int nuevoDelay =
-        (uint8_t)value[2];
-
-      if (
-        nuevoDelay >= 7 &&
-        nuevoDelay <= 16
-      ) {
-
-        DELAY_MOVIMIENTO =
-          nuevoDelay;
-      }
-
-
-      // =========================
-      // BOTÓN 1
-      // =========================
-
-      uint8_t nuevoBoton1 =
-        (uint8_t)value[3];
-
-      if (
-        botonValido(
-          nuevoBoton1
-        )
-      ) {
-
-        BOTON_1_ACCION =
-          nuevoBoton1;
-      }
-
-
-      // =========================
-      // BOTÓN 2
-      // =========================
-
-      uint8_t nuevoBoton2 =
-        (uint8_t)value[4];
-
-      if (
-        botonValido(
-          nuevoBoton2
-        )
-      ) {
-
-        BOTON_2_ACCION =
-          nuevoBoton2;
-      }
-
-
-      // Después de validar los valores recibidos, guardo la
-      // configuración en la memoria local del ESP32.
-      guardarConfiguracionLocal();
-
-
-      Serial.println(
-        "Configuración recibida desde Flutter"
-      );
-
-      Serial.print("Umbral: ");
-      Serial.println(
-        UMBRAL_MOVIMIENTO
-      );
-
-      Serial.print("Velocidad: ");
-      Serial.println(
-        VELOCIDAD_MAX
-      );
-
-      Serial.print("Delay: ");
-      Serial.println(
-        DELAY_MOVIMIENTO
-      );
-
-      Serial.print("Botón 1: ");
-      Serial.println(
-        BOTON_1_ACCION
-      );
-
-      Serial.print("Botón 2: ");
-      Serial.println(
-        BOTON_2_ACCION
-      );
-
-
-      actualizarBLEConfiguracion();
+      return;
     }
-};
 
+    auto value = pCharacteristic->getValue();
+
+    if (value.length() < 5) {
+      Serial.println("Configuración BLE incompleta");
+
+      return;
+    }
+
+    // =========================
+    // UMBRAL
+    // =========================
+
+    int nuevoUmbral = (uint8_t)value[0];
+
+    if (nuevoUmbral >= 3 && nuevoUmbral <= 6) {
+      UMBRAL_MOVIMIENTO = nuevoUmbral;
+    }
+
+    // =========================
+    // VELOCIDAD
+    // =========================
+
+    int nuevaVelocidad = (uint8_t)value[1];
+
+    if (nuevaVelocidad >= 1 && nuevaVelocidad <= 20) {
+      VELOCIDAD_MAX = nuevaVelocidad;
+    }
+
+    // =========================
+    // DELAY
+    // =========================
+
+    int nuevoDelay = (uint8_t)value[2];
+
+    if (nuevoDelay >= 7 && nuevoDelay <= 16) {
+      DELAY_MOVIMIENTO = nuevoDelay;
+    }
+
+    // =========================
+    // BOTÓN 1
+    // =========================
+
+    uint8_t nuevoBoton1 = (uint8_t)value[3];
+
+    if (botonValido(nuevoBoton1)) {
+      BOTON_1_ACCION = nuevoBoton1;
+    }
+
+    // =========================
+    // BOTÓN 2
+    // =========================
+
+    uint8_t nuevoBoton2 = (uint8_t)value[4];
+
+    if (botonValido(nuevoBoton2)) {
+      BOTON_2_ACCION = nuevoBoton2;
+    }
+
+    // Después de validar los valores recibidos, guardo la
+    // configuración en la memoria local del ESP32.
+    guardarConfiguracionLocal();
+
+    Serial.println("Configuración recibida desde Flutter");
+
+    Serial.print("Umbral: ");
+    Serial.println(UMBRAL_MOVIMIENTO);
+
+    Serial.print("Velocidad: ");
+    Serial.println(VELOCIDAD_MAX);
+
+    Serial.print("Delay: ");
+    Serial.println(DELAY_MOVIMIENTO);
+
+    Serial.print("Botón 1: ");
+    Serial.println(BOTON_1_ACCION);
+
+    Serial.print("Botón 2: ");
+    Serial.println(BOTON_2_ACCION);
+
+    actualizarBLEConfiguracion();
+  }
+};
 
 // ======================================================
 // CALLBACK CALIBRACIÓN MANUAL
@@ -626,31 +478,17 @@ class ConfigCallbacks :
 // 1 = CALIBRAR
 //
 
-class CalibrateCallbacks :
-  public BLECharacteristicCallbacks {
+class CalibrateCallbacks : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic *pCharacteristic) override {
+    auto value = pCharacteristic->getValue();
 
-    void onWrite(
-      BLECharacteristic *pCharacteristic
-    ) override {
+    if (value.length() > 0 && (uint8_t)value[0] == 1) {
+      calibracionManualSolicitada = true;
 
-      auto value =
-        pCharacteristic->getValue();
-
-      if (
-        value.length() > 0 &&
-        (uint8_t)value[0] == 1
-      ) {
-
-        calibracionManualSolicitada =
-          true;
-
-        Serial.println(
-          "Calibración manual solicitada desde Flutter"
-        );
-      }
+      Serial.println("Calibración manual solicitada desde Flutter");
     }
+  }
 };
-
 
 // ======================================================
 // CALLBACK MODO CONFIGURACIÓN
@@ -662,63 +500,32 @@ class CalibrateCallbacks :
 // 0 = salir modo configuración
 //
 
-class ConfigModeCallbacks :
-  public BLECharacteristicCallbacks {
+class ConfigModeCallbacks : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic *pCharacteristic) override {
+    auto value = pCharacteristic->getValue();
 
-    void onWrite(
-      BLECharacteristic *pCharacteristic
-    ) override {
-
-      auto value =
-        pCharacteristic->getValue();
-
-      if (
-        value.length() == 0
-      ) {
-
-        return;
-      }
-
-
-      if (
-        (uint8_t)value[0] == 1
-      ) {
-
-        modoConfiguracion =
-          true;
-
-        Serial.println(
-          "MODO CONFIGURACIÓN ACTIVADO"
-        );
-
-      } else {
-
-        modoConfiguracion =
-          false;
-
-        Serial.println(
-          "MODO CONFIGURACIÓN DESACTIVADO"
-        );
-      }
-
-
-      uint8_t estado =
-        modoConfiguracion
-        ? 1
-        : 0;
-
-
-      pConfigModeCharacteristic
-      ->setValue(
-        &estado,
-        1
-      );
-
-      pConfigModeCharacteristic
-      ->notify();
+    if (value.length() == 0) {
+      return;
     }
-};
 
+    if ((uint8_t)value[0] == 1) {
+      modoConfiguracion = true;
+
+      Serial.println("MODO CONFIGURACIÓN ACTIVADO");
+
+    } else {
+      modoConfiguracion = false;
+
+      Serial.println("MODO CONFIGURACIÓN DESACTIVADO");
+    }
+
+    uint8_t estado = modoConfiguracion ? 1 : 0;
+
+    pConfigModeCharacteristic->setValue(&estado, 1);
+
+    pConfigModeCharacteristic->notify();
+  }
+};
 
 // ======================================================
 // CLASE BLE MOUSE PERSONALIZADA
@@ -733,394 +540,243 @@ class ConfigModeCallbacks :
 // el servicio personalizado de Flutter.
 //
 
-class HeadMoxBleMouse :
-  public BleMouse {
+class HeadMoxBleMouse : public BleMouse {
+public:
+  HeadMoxBleMouse(std::string nombre, std::string fabricante, uint8_t bateria)
+      : BleMouse(nombre, fabricante, bateria) {
+  }
 
-  public:
+protected:
+  void onStarted(BLEServer *server) override {
+    // Guardar referencia al servidor
+    pServer = server;
 
-    HeadMoxBleMouse(
-      std::string nombre,
-      std::string fabricante,
-      uint8_t bateria
-    )
-      :
-      BleMouse(
-       nombre,
-       fabricante,
-       bateria
-      ) {
-    }
+    // =========================
+    // SEGURIDAD DEL ENLACE BLE
+    // =========================
+    //
+    // BleMouse deja por defecto "Just Works" (sin PIN).
+    // Esta configuración lo reemplaza antes de anunciar.
+    BLESecurity *seguridad = new BLESecurity();
 
+    // PIN fijo (en core 3.x usar: seguridad->setPassKey(true, PIN_EMPAREJAMIENTO);)
+    seguridad->setStaticPIN(PIN_EMPAREJAMIENTO);
 
-  protected:
+    // Va DESPUÉS de setStaticPIN, porque esa función cambia
+    // el modo de autenticación internamente.
+    seguridad->setAuthenticationMode(ESP_LE_AUTH_REQ_SC_MITM_BOND);
 
-    void onStarted(
-      BLEServer *server
-    ) override {
+    // El dispositivo "muestra" el PIN (impreso en la etiqueta)
+    seguridad->setCapability(ESP_IO_CAP_OUT);
 
-      // Guardar referencia al servidor
-      pServer =
-        server;
+    seguridad->setInitEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
 
+    Serial.println("Seguridad BLE: Secure Connections + PIN + bonding");
 
-      // =========================
-      // CREAR SERVICIO
-      // =========================
+    // =========================
+    // CREAR SERVICIO
+    // =========================
 
-      // IMPORTANTE: createService() reserva solo 15 "handles" por
-      // defecto. Cada característica usa 2 y cada descriptor BLE2902
-      // usa 1 más. Este servicio necesita 26, así que con 15 las
-      // últimas características (CONFIG, CALIBRATE, CONFIG_MODE y
-      // CENTRO) no se creaban y la app no podía conectarse.
-      // Se reservan 40 para tener margen si agrego más.
-      BLEService *pService =
-        server->createService(
-          BLEUUID(SERVICE_UUID),
-          40
-        );
+    // IMPORTANTE: createService() reserva solo 15 "handles" por
+    // defecto. Cada característica usa 2 y cada descriptor BLE2902
+    // usa 1 más. Este servicio necesita 26, así que con 15 las
+    // últimas características (CONFIG, CALIBRATE, CONFIG_MODE y
+    // CENTRO) no se creaban y la app no podía conectarse.
+    // Se reservan 40 para tener margen si agrego más.
+    BLEService *pService = server->createService(BLEUUID(SERVICE_UUID), 40);
 
+    // =========================
+    // BATERÍA
+    // =========================
 
-      // =========================
-      // BATERÍA
-      // =========================
+    pBatteryCharacteristic = pService->createCharacteristic(
+        BATTERY_UUID,
+        BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
 
-      pBatteryCharacteristic =
-        pService->createCharacteristic(
+    pBatteryCharacteristic->setAccessPermissions(PERM_LECTURA_SEGURA);
 
-          BATTERY_UUID,
+    pBatteryCharacteristic->addDescriptor(crearCCCDSeguro());
 
-          BLECharacteristic::PROPERTY_READ |
-          BLECharacteristic::PROPERTY_NOTIFY
-        );
+    // =========================
+    // SENSOR RAW AX / AY
+    // =========================
 
-      pBatteryCharacteristic
-      ->addDescriptor(
-        new BLE2902()
-      );
+    pSensorRawCharacteristic = pService->createCharacteristic(
+        SENSOR_RAW_UUID,
+        BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
 
+    pSensorRawCharacteristic->setAccessPermissions(PERM_LECTURA_SEGURA);
 
-      // =========================
-      // SENSOR RAW AX / AY
-      // =========================
+    pSensorRawCharacteristic->addDescriptor(crearCCCDSeguro());
 
-      pSensorRawCharacteristic =
-        pService->createCharacteristic(
+    // =========================
+    // SENSOR CALIBRADO
+    // =========================
 
-          SENSOR_RAW_UUID,
+    pSensorCalibradoCharacteristic = pService->createCharacteristic(
+        SENSOR_CALIBRADO_UUID,
+        BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
 
-          BLECharacteristic::PROPERTY_READ |
-          BLECharacteristic::PROPERTY_NOTIFY
-        );
+    pSensorCalibradoCharacteristic->setAccessPermissions(PERM_LECTURA_SEGURA);
 
-      pSensorRawCharacteristic
-      ->addDescriptor(
-        new BLE2902()
-      );
+    pSensorCalibradoCharacteristic->addDescriptor(crearCCCDSeguro());
 
+    // =========================
+    // ESTADO SENSOR
+    // =========================
 
-      // =========================
-      // SENSOR CALIBRADO
-      // =========================
+    pSensorStatusCharacteristic = pService->createCharacteristic(
+        SENSOR_STATUS_UUID,
+        BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
 
-      pSensorCalibradoCharacteristic =
-        pService->createCharacteristic(
+    pSensorStatusCharacteristic->setAccessPermissions(PERM_LECTURA_SEGURA);
 
-          SENSOR_CALIBRADO_UUID,
+    pSensorStatusCharacteristic->addDescriptor(crearCCCDSeguro());
 
-          BLECharacteristic::PROPERTY_READ |
-          BLECharacteristic::PROPERTY_NOTIFY
-        );
+    // =========================
+    // MAC
+    // =========================
 
-      pSensorCalibradoCharacteristic
-      ->addDescriptor(
-        new BLE2902()
-      );
+    pMacCharacteristic =
+        pService->createCharacteristic(MAC_UUID, BLECharacteristic::PROPERTY_READ);
 
+    pMacCharacteristic->setAccessPermissions(PERM_LECTURA_SEGURA);
 
-      // =========================
-      // ESTADO SENSOR
-      // =========================
+    // =========================
+    // CONFIGURACIÓN
+    // =========================
 
-      pSensorStatusCharacteristic =
-        pService->createCharacteristic(
+    pConfigCharacteristic = pService->createCharacteristic(
+        CONFIG_UUID, BLECharacteristic::PROPERTY_READ |
+                         BLECharacteristic::PROPERTY_WRITE |
+                         BLECharacteristic::PROPERTY_NOTIFY);
 
-          SENSOR_STATUS_UUID,
+    pConfigCharacteristic->setAccessPermissions(PERM_LECT_ESCR_SEGURA);
 
-          BLECharacteristic::PROPERTY_READ |
-          BLECharacteristic::PROPERTY_NOTIFY
-        );
+    pConfigCharacteristic->addDescriptor(crearCCCDSeguro());
 
-      pSensorStatusCharacteristic
-      ->addDescriptor(
-        new BLE2902()
-      );
+    pConfigCharacteristic->setCallbacks(new ConfigCallbacks());
 
+    // =========================
+    // CALIBRACIÓN
+    // =========================
 
-      // =========================
-      // MAC
-      // =========================
+    pCalibrateCharacteristic =
+        pService->createCharacteristic(CALIBRATE_UUID, BLECharacteristic::PROPERTY_WRITE);
 
-      pMacCharacteristic =
-        pService->createCharacteristic(
+    pCalibrateCharacteristic->setAccessPermissions(PERM_ESCRITURA_SEGURA);
 
-          MAC_UUID,
+    pCalibrateCharacteristic->setCallbacks(new CalibrateCallbacks());
 
-          BLECharacteristic::PROPERTY_READ
-        );
+    // =========================
+    // MODO CONFIGURACIÓN
+    // =========================
 
+    pConfigModeCharacteristic = pService->createCharacteristic(
+        CONFIG_MODE_UUID, BLECharacteristic::PROPERTY_READ |
+                              BLECharacteristic::PROPERTY_WRITE |
+                              BLECharacteristic::PROPERTY_NOTIFY);
 
-      // =========================
-      // CONFIGURACIÓN
-      // =========================
+    pConfigModeCharacteristic->setAccessPermissions(PERM_LECT_ESCR_SEGURA);
 
-      pConfigCharacteristic =
-        pService->createCharacteristic(
+    pConfigModeCharacteristic->addDescriptor(crearCCCDSeguro());
 
-          CONFIG_UUID,
+    pConfigModeCharacteristic->setCallbacks(new ConfigModeCallbacks());
 
-          BLECharacteristic::PROPERTY_READ |
-          BLECharacteristic::PROPERTY_WRITE |
-          BLECharacteristic::PROPERTY_NOTIFY
-        );
+    // =========================
+    // CENTRO DE CALIBRACIÓN
+    // =========================
 
-      pConfigCharacteristic
-      ->addDescriptor(
-        new BLE2902()
-      );
+    pSensorCentroCharacteristic = pService->createCharacteristic(
+        SENSOR_CENTRO_UUID,
+        BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
+    pSensorCentroCharacteristic->setAccessPermissions(PERM_LECTURA_SEGURA);
+    pSensorCentroCharacteristic->addDescriptor(crearCCCDSeguro());
 
-      pConfigCharacteristic
-      ->setCallbacks(
-        new ConfigCallbacks()
-      );
+    // =========================
+    // MAC INICIAL
+    // =========================
 
+    pMacCharacteristic->setValue((uint8_t *)macBLE.c_str(), macBLE.length());
 
-      // =========================
-      // CALIBRACIÓN
-      // =========================
+    // =========================
+    // VALORES INICIALES
+    // =========================
 
-      pCalibrateCharacteristic =
-        pService->createCharacteristic(
+    actualizarBLEBateria();
 
-          CALIBRATE_UUID,
+    actualizarBLESensorRaw();
 
-          BLECharacteristic::PROPERTY_WRITE
-        );
+    actualizarBLESensorCalibrado();
 
-      pCalibrateCharacteristic
-      ->setCallbacks(
-        new CalibrateCallbacks()
-      );
+    actualizarBLECentro();
 
+    actualizarBLEEstadoSensor();
 
-      // =========================
-      // MODO CONFIGURACIÓN
-      // =========================
+    actualizarBLEConfiguracion();
 
-      pConfigModeCharacteristic =
-        pService->createCharacteristic(
+    uint8_t modoInicial = 0;
 
-          CONFIG_MODE_UUID,
+    pConfigModeCharacteristic->setValue(&modoInicial, 1);
 
-          BLECharacteristic::PROPERTY_READ |
-          BLECharacteristic::PROPERTY_WRITE |
-          BLECharacteristic::PROPERTY_NOTIFY
-        );
+    // =========================
+    // INICIAR SERVICIO
+    // =========================
 
-      pConfigModeCharacteristic
-      ->addDescriptor(
-        new BLE2902()
-      );
+    pService->start();
 
-      pConfigModeCharacteristic
-      ->setCallbacks(
-        new ConfigModeCallbacks()
-      );
+    // Agregar UUID al advertising
+    server->getAdvertising()->addServiceUUID(SERVICE_UUID);
 
-
-      // =========================
-      // CENTRO DE CALIBRACIÓN
-      // =========================
-
-      pSensorCentroCharacteristic =
-        pService->createCharacteristic(
-          SENSOR_CENTRO_UUID,
-          BLECharacteristic::PROPERTY_READ |
-          BLECharacteristic::PROPERTY_NOTIFY
-        );
-      pSensorCentroCharacteristic->addDescriptor(new BLE2902());
-
-
-      // =========================
-      // MAC INICIAL
-      // =========================
-
-      pMacCharacteristic
-      ->setValue(
-        (
-          uint8_t *
-        )
-        macBLE.c_str(),
-
-        macBLE.length()
-      );
-
-
-      // =========================
-      // VALORES INICIALES
-      // =========================
-
-      actualizarBLEBateria();
-
-      actualizarBLESensorRaw();
-
-      actualizarBLESensorCalibrado();
-
-      actualizarBLECentro();
-
-      actualizarBLEEstadoSensor();
-
-      actualizarBLEConfiguracion();
-
-
-      uint8_t modoInicial = 0;
-
-      pConfigModeCharacteristic
-      ->setValue(
-        &modoInicial,
-        1
-      );
-
-
-      // =========================
-      // INICIAR SERVICIO
-      // =========================
-
-      pService->start();
-
-
-      // Agregar UUID al advertising
-      server
-      ->getAdvertising()
-      ->addServiceUUID(
-        SERVICE_UUID
-      );
-
-
-      Serial.println(
-        "Servicio BLE Flutter iniciado"
-      );
-    }
+    Serial.println("Servicio BLE Flutter iniciado");
+  }
 };
-
 
 // ======================================================
 // MOSTRAR MAC BLE
 // ======================================================
 
 void mostrarMacBLE() {
-
   uint8_t mac[6];
 
+  esp_err_t resultado = esp_read_mac(mac, ESP_MAC_BT);
 
-  esp_err_t resultado =
-    esp_read_mac(
-      mac,
-      ESP_MAC_BT
-    );
-
-
-  if (
-    resultado ==
-    ESP_OK
-  ) {
-
+  if (resultado == ESP_OK) {
     char textoMac[18];
 
+    snprintf(textoMac, sizeof(textoMac), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1],
+             mac[2], mac[3], mac[4], mac[5]);
 
-    snprintf(
+    macBLE = String(textoMac);
 
-      textoMac,
+    Serial.print("Bluetooth BLE MAC: ");
 
-      sizeof(
-        textoMac
-      ),
-
-      "%02X:%02X:%02X:%02X:%02X:%02X",
-
-      mac[0],
-      mac[1],
-      mac[2],
-      mac[3],
-      mac[4],
-      mac[5]
-    );
-
-
-    macBLE =
-      String(
-        textoMac
-      );
-
-
-    Serial.print(
-      "Bluetooth BLE MAC: "
-    );
-
-    Serial.println(
-      macBLE
-    );
+    Serial.println(macBLE);
 
   } else {
+    Serial.print("Error leyendo MAC BLE: ");
 
-    Serial.print(
-      "Error leyendo MAC BLE: "
-    );
-
-    Serial.println(
-      esp_err_to_name(
-        resultado
-      )
-    );
+    Serial.println(esp_err_to_name(resultado));
   }
 }
-
 
 // ======================================================
 // ACTUALIZAR BATERÍA PARA FLUTTER
 // ======================================================
 
 void actualizarBLEBateria() {
-
-  if (
-    pBatteryCharacteristic ==
-    nullptr
-  ) {
-
+  if (pBatteryCharacteristic == nullptr) {
     return;
   }
 
+  uint8_t bateria = (uint8_t)porcentajeBateria;
 
-  uint8_t bateria =
-    (uint8_t)porcentajeBateria;
+  pBatteryCharacteristic->setValue(&bateria, 1);
 
-
-  pBatteryCharacteristic
-  ->setValue(
-    &bateria,
-    1
-  );
-
-
-  if (
-    bleMouse != nullptr &&
-    bleMouse->isConnected()
-  ) {
-
-    pBatteryCharacteristic
-    ->notify();
+  if (bleMouse != nullptr && bleMouse->isConnected()) {
+    pBatteryCharacteristic->notify();
   }
 }
-
 
 // ======================================================
 // ACTUALIZAR SENSOR RAW
@@ -1133,56 +789,22 @@ void actualizarBLEBateria() {
 //
 
 void actualizarBLESensorRaw() {
-
-  if (
-    pSensorRawCharacteristic ==
-    nullptr
-  ) {
-
+  if (pSensorRawCharacteristic == nullptr) {
     return;
   }
 
-
   uint8_t datos[4];
 
+  memcpy(&datos[0], &ultimoAX, sizeof(int16_t));
 
-  memcpy(
-    &datos[0],
-    &ultimoAX,
-    sizeof(
-      int16_t
-    )
-  );
+  memcpy(&datos[2], &ultimoAY, sizeof(int16_t));
 
+  pSensorRawCharacteristic->setValue(datos, sizeof(datos));
 
-  memcpy(
-    &datos[2],
-    &ultimoAY,
-    sizeof(
-      int16_t
-    )
-  );
-
-
-  pSensorRawCharacteristic
-  ->setValue(
-    datos,
-    sizeof(
-      datos
-    )
-  );
-
-
-  if (
-    bleMouse != nullptr &&
-    bleMouse->isConnected()
-  ) {
-
-    pSensorRawCharacteristic
-    ->notify();
+  if (bleMouse != nullptr && bleMouse->isConnected()) {
+    pSensorRawCharacteristic->notify();
   }
 }
-
 
 // ======================================================
 // ACTUALIZAR SENSOR CALIBRADO
@@ -1195,63 +817,26 @@ void actualizarBLESensorRaw() {
 //
 
 void actualizarBLESensorCalibrado() {
-
-  if (
-    pSensorCalibradoCharacteristic ==
-    nullptr
-  ) {
-
+  if (pSensorCalibradoCharacteristic == nullptr) {
     return;
   }
 
+  int32_t ax = ultimoAXCalibrado;
 
-  int32_t ax =
-    ultimoAXCalibrado;
-
-  int32_t ay =
-    ultimoAYCalibrado;
-
+  int32_t ay = ultimoAYCalibrado;
 
   uint8_t datos[8];
 
+  memcpy(&datos[0], &ax, sizeof(int32_t));
 
-  memcpy(
-    &datos[0],
-    &ax,
-    sizeof(
-      int32_t
-    )
-  );
+  memcpy(&datos[4], &ay, sizeof(int32_t));
 
+  pSensorCalibradoCharacteristic->setValue(datos, sizeof(datos));
 
-  memcpy(
-    &datos[4],
-    &ay,
-    sizeof(
-      int32_t
-    )
-  );
-
-
-  pSensorCalibradoCharacteristic
-  ->setValue(
-    datos,
-    sizeof(
-      datos
-    )
-  );
-
-
-  if (
-    bleMouse != nullptr &&
-    bleMouse->isConnected()
-  ) {
-
-    pSensorCalibradoCharacteristic
-    ->notify();
+  if (bleMouse != nullptr && bleMouse->isConnected()) {
+    pSensorCalibradoCharacteristic->notify();
   }
 }
-
 
 // ======================================================
 // ACTUALIZAR CENTRO DE CALIBRACIÓN
@@ -1264,7 +849,8 @@ void actualizarBLESensorCalibrado() {
 //
 
 void actualizarBLECentro() {
-  if (pSensorCentroCharacteristic == nullptr) return;
+  if (pSensorCentroCharacteristic == nullptr)
+    return;
 
   int32_t cx = centroAX;
   int32_t cy = centroAY;
@@ -1279,39 +865,21 @@ void actualizarBLECentro() {
   }
 }
 
-
 // ======================================================
 // ACTUALIZAR ESTADO SENSOR
 // ======================================================
 
 void actualizarBLEEstadoSensor() {
-
-  if (
-    pSensorStatusCharacteristic ==
-    nullptr
-  ) {
-
+  if (pSensorStatusCharacteristic == nullptr) {
     return;
   }
 
+  pSensorStatusCharacteristic->setValue(&estadoSensor, 1);
 
-  pSensorStatusCharacteristic
-  ->setValue(
-    &estadoSensor,
-    1
-  );
-
-
-  if (
-    bleMouse != nullptr &&
-    bleMouse->isConnected()
-  ) {
-
-    pSensorStatusCharacteristic
-    ->notify();
+  if (bleMouse != nullptr && bleMouse->isConnected()) {
+    pSensorStatusCharacteristic->notify();
   }
 }
-
 
 // ======================================================
 // ACTUALIZAR CONFIGURACIÓN
@@ -1327,188 +895,155 @@ void actualizarBLEEstadoSensor() {
 //
 
 void actualizarBLEConfiguracion() {
-
-  if (
-    pConfigCharacteristic ==
-    nullptr
-  ) {
-
+  if (pConfigCharacteristic == nullptr) {
     return;
   }
 
-
   uint8_t datos[5] = {
 
-    (uint8_t)
-    UMBRAL_MOVIMIENTO,
+      (uint8_t)UMBRAL_MOVIMIENTO,
 
-    (uint8_t)
-    VELOCIDAD_MAX,
+      (uint8_t)VELOCIDAD_MAX,
 
-    (uint8_t)
-    DELAY_MOVIMIENTO,
+      (uint8_t)DELAY_MOVIMIENTO,
 
-    BOTON_1_ACCION,
+      BOTON_1_ACCION,
 
-    BOTON_2_ACCION
-  };
+      BOTON_2_ACCION};
 
+  pConfigCharacteristic->setValue(datos, sizeof(datos));
 
-  pConfigCharacteristic
-  ->setValue(
-    datos,
-    sizeof(
-      datos
-    )
-  );
-
-
-  if (
-    bleMouse != nullptr &&
-    bleMouse->isConnected()
-  ) {
-
-    pConfigCharacteristic
-    ->notify();
+  if (bleMouse != nullptr && bleMouse->isConnected()) {
+    pConfigCharacteristic->notify();
   }
 }
 
+// ======================================================
+// LED 2: CONEXIÓN
+// ======================================================
+//
+// Cliente conectado         -> fijo prendido
+// Sin cliente / al iniciar  -> parpadea
+//
+
+void actualizarLedConexion() {
+  static unsigned long tAnterior = 0;
+  static bool estado = false;
+
+  bool hayCliente = bleMouse != nullptr && bleMouse->isConnected();
+
+  if (hayCliente) {
+    estado = true;
+    digitalWrite(LED_CONEXION, HIGH);
+    return;
+  }
+
+  if (millis() - tAnterior >= PARPADEO_CONEXION_MS) {
+    tAnterior = millis();
+    estado = !estado;
+    digitalWrite(LED_CONEXION, estado ? HIGH : LOW);
+  }
+}
+
+// ======================================================
+// LED 1: CALIBRACIÓN (parpadeo mientras calibra)
+// ======================================================
+
+void parpadearLedCalibracion() {
+  static unsigned long tAnterior = 0;
+  static bool estado = false;
+
+  if (millis() - tAnterior >= PARPADEO_CALIBRACION_MS) {
+    tAnterior = millis();
+    estado = !estado;
+    digitalWrite(LED_CALIBRACION, estado ? HIGH : LOW);
+  }
+}
 
 // ======================================================
 // FUNCIÓN CALIBRAR SENSOR
 // ======================================================
 
 void calibrarMPU6050() {
-
-  if (
-    !sensorDisponible
-  ) {
-
+  if (!sensorDisponible) {
     estadoSensor = 0;
+
+    // Sin sensor no hay calibración: LED 1 apagado
+    digitalWrite(LED_CALIBRACION, LOW);
 
     actualizarBLEEstadoSensor();
 
     return;
   }
 
+  calibrando = true;
 
-  calibrando =
-    true;
-
-  estadoSensor =
-    2;
-
+  estadoSensor = 2;
 
   actualizarBLEEstadoSensor();
 
-
   Serial.println();
 
-  Serial.println(
-    "================================"
-  );
+  Serial.println("================================");
 
-  Serial.println(
-    "Calibrando MPU6050..."
-  );
+  Serial.println("Calibrando MPU6050...");
 
-  Serial.println(
-    "Dejá el sensor quieto en posición CENTRO"
-  );
+  Serial.println("Dejá el sensor quieto en posición CENTRO");
 
-  Serial.println(
-    "================================"
-  );
-
+  Serial.println("================================");
 
   long sumaAX = 0;
   long sumaAY = 0;
-
 
   int16_t ax;
   int16_t ay;
   int16_t az;
 
+  // Espera 1 segundo antes de medir, sin congelar los LEDs
+  unsigned long inicioEspera = millis();
 
-  delay(
-    1000
-  );
-
-
-  for (
-    int i = 0;
-    i < MUESTRAS_CALIBRACION;
-    i++
-  ) {
-
-    mpu.getAcceleration(
-      &ax,
-      &ay,
-      &az
-    );
-
-
-    sumaAX +=
-      ax;
-
-    sumaAY +=
-      ay;
-
-
-    if (
-      i % 20 ==
-      0
-    ) {
-
-      digitalWrite(
-
-        LED_PIN,
-
-        !digitalRead(
-          LED_PIN
-        )
-      );
-    }
-
-
-    delay(
-      5
-    );
+  while (millis() - inicioEspera < 1000) {
+    parpadearLedCalibracion();
+    actualizarLedConexion();
+    delay(5);
   }
 
+  for (int i = 0; i < MUESTRAS_CALIBRACION; i++) {
+    mpu.getAcceleration(&ax, &ay, &az);
 
-  centroAX =
-    sumaAX /
-    MUESTRAS_CALIBRACION;
+    sumaAX += ax;
 
+    sumaAY += ay;
 
-  centroAY =
-    sumaAY /
-    MUESTRAS_CALIBRACION;
+    if (i % 20 == 0) {
+      digitalWrite(LED_PIN, !digitalRead(LED_PIN));
+    }
 
+    parpadearLedCalibracion();
+    actualizarLedConexion();
+
+    delay(5);
+  }
+
+  centroAX = sumaAX / MUESTRAS_CALIBRACION;
+
+  centroAY = sumaAY / MUESTRAS_CALIBRACION;
 
   // Después de calibrar
   // la posición actual pasa a ser 0,0
 
-  ultimoAXCalibrado =
-    0;
+  ultimoAXCalibrado = 0;
 
-  ultimoAYCalibrado =
-    0;
+  ultimoAYCalibrado = 0;
 
+  calibrando = false;
 
-  calibrando =
-    false;
+  estadoSensor = 1;
 
-  estadoSensor =
-    1;
+  digitalWrite(LED_PIN, LOW);
 
-
-  digitalWrite(
-    LED_PIN,
-    LOW
-  );
-
+  // LED 1 fijo: calibración lista
+  digitalWrite(LED_CALIBRACION, HIGH);
 
   actualizarBLESensorCalibrado();
 
@@ -1516,199 +1051,82 @@ void calibrarMPU6050() {
 
   actualizarBLEEstadoSensor();
 
+  Serial.println("Calibración terminada.");
 
-  Serial.println(
-    "Calibración terminada."
-  );
+  Serial.print("Centro AX: ");
 
+  Serial.println(centroAX);
 
-  Serial.print(
-    "Centro AX: "
-  );
+  Serial.print("Centro AY: ");
 
-  Serial.println(
-    centroAX
-  );
+  Serial.println(centroAY);
 
-
-  Serial.print(
-    "Centro AY: "
-  );
-
-  Serial.println(
-    centroAY
-  );
-
-
-  Serial.println(
-    "================================"
-  );
+  Serial.println("================================");
 
   Serial.println();
 }
-
 
 // ======================================================
 // FUNCIÓN LEER BATERÍA
 // ======================================================
 
 int leerPorcentajeBateria() {
+  float suma_milivoltios = 0;
 
-  float suma_milivoltios =
-    0;
+  for (int i = 0; i < MUESTRAS_BATERIA; i++) {
+    suma_milivoltios += analogReadMilliVolts(PIN_BATERIA);
 
-
-  for (
-    int i = 0;
-    i < MUESTRAS_BATERIA;
-    i++
-  ) {
-
-    suma_milivoltios +=
-      analogReadMilliVolts(
-        PIN_BATERIA
-      );
-
-
-    delay(
-      3
-    );
+    delay(3);
   }
 
+  float voltios_pin = (suma_milivoltios / MUESTRAS_BATERIA)
 
-  float voltios_pin =
+                      / 1000.0;
 
-    (
-      suma_milivoltios /
-      MUESTRAS_BATERIA
-    )
+  float voltaje_bateria = voltios_pin * FACTOR_DIVISOR;
 
-    /
+  float porcentaje = ((voltaje_bateria - VOLTAJE_MIN) / (VOLTAJE_MAX - VOLTAJE_MIN))
 
-    1000.0;
+                     * 100.0;
 
-
-  float voltaje_bateria =
-
-    voltios_pin *
-
-    FACTOR_DIVISOR;
-
-
-  float porcentaje =
-
-    (
-      (
-        voltaje_bateria -
-        VOLTAJE_MIN
-      )
-
-      /
-
-      (
-        VOLTAJE_MAX -
-        VOLTAJE_MIN
-      )
-    )
-
-    *
-
-    100.0;
-
-
-  if (
-    porcentaje >
-    100.0
-  ) {
-
-    porcentaje =
-      100.0;
+  if (porcentaje > 100.0) {
+    porcentaje = 100.0;
   }
 
-
-  if (
-    porcentaje <
-    0.0
-  ) {
-
-    porcentaje =
-      0.0;
+  if (porcentaje < 0.0) {
+    porcentaje = 0.0;
   }
 
+  Serial.print("Voltaje batería: ");
 
-  Serial.print(
-    "Voltaje batería: "
-  );
+  Serial.print(voltaje_bateria, 2);
 
-  Serial.print(
-    voltaje_bateria,
-    2
-  );
+  Serial.print(" V | Batería: ");
 
-  Serial.print(
-    " V | Batería: "
-  );
+  Serial.print(porcentaje, 0);
 
-  Serial.print(
-    porcentaje,
-    0
-  );
+  Serial.println("%");
 
-  Serial.println(
-    "%"
-  );
-
-
-  return (
-           int
-         )
-         porcentaje;
+  return (int)porcentaje;
 }
-
 
 // ======================================================
 // ACTUALIZAR BATERÍA BLE
 // ======================================================
 
-void actualizarBateriaBLE(
-  bool forzar = false
-) {
+void actualizarBateriaBLE(bool forzar = false) {
+  unsigned long tiempoActual = millis();
 
-  unsigned long tiempoActual =
-    millis();
+  if (forzar || tiempoActual - tiempoAnteriorBateria >= INTERVALO_BATERIA_MS) {
+    tiempoAnteriorBateria = tiempoActual;
 
-
-  if (
-
-    forzar ||
-
-    tiempoActual -
-    tiempoAnteriorBateria >=
-    INTERVALO_BATERIA_MS
-
-  ) {
-
-    tiempoAnteriorBateria =
-      tiempoActual;
-
-
-    porcentajeBateria =
-      leerPorcentajeBateria();
-
+    porcentajeBateria = leerPorcentajeBateria();
 
     // Batería del mouse HID
 
-    if (
-      bleMouse != nullptr
-    ) {
-
-      bleMouse
-      ->setBatteryLevel(
-        (uint8_t)
-        porcentajeBateria
-      );
+    if (bleMouse != nullptr) {
+      bleMouse->setBatteryLevel((uint8_t)porcentajeBateria);
     }
-
 
     // Batería para Flutter
 
@@ -1721,11 +1139,7 @@ void actualizarBateriaBLE(
 // ======================================================
 
 void setup() {
-
-  Serial.begin(
-    115200
-  );
-
+  Serial.begin(115200);
 
   // =========================
   // CONFIGURACIÓN GUARDADA
@@ -1741,60 +1155,42 @@ void setup() {
 
   cargarConfiguracionLocal();
 
-
   // =========================
   // LED
   // =========================
 
-  pinMode(
-    LED_PIN,
-    OUTPUT
-  );
+  pinMode(LED_PIN, OUTPUT);
 
-  digitalWrite(
-    LED_PIN,
-    LOW
-  );
+  digitalWrite(LED_PIN, LOW);
 
+  // LEDs externos
+  pinMode(LED_CALIBRACION, OUTPUT);
+  digitalWrite(LED_CALIBRACION, LOW);
+
+  pinMode(LED_CONEXION, OUTPUT);
+  digitalWrite(LED_CONEXION, LOW);
 
   // =========================
   // BOTONES
   // =========================
 
-  pinMode(
-    buttonPin,
-    INPUT_PULLUP
-  );
+  pinMode(buttonPin, INPUT_PULLUP);
 
-  pinMode(
-    buttonPin2,
-    INPUT_PULLUP
-  );
-
+  pinMode(buttonPin2, INPUT_PULLUP);
 
   // =========================
   // ADC
   // =========================
 
-  analogReadResolution(
-    12
-  );
+  analogReadResolution(12);
 
-  analogSetPinAttenuation(
-
-    PIN_BATERIA,
-
-    ADC_11db
-  );
-
+  analogSetPinAttenuation(PIN_BATERIA, ADC_11db);
 
   // =========================
   // BATERÍA
   // =========================
 
-  porcentajeBateria =
-    leerPorcentajeBateria();
-
+  porcentajeBateria = leerPorcentajeBateria();
 
   // =========================
   // MAC
@@ -1806,16 +1202,11 @@ void setup() {
 
   mostrarMacBLE();
 
-
   // =========================
   // I2C
   // =========================
 
-  Wire.begin(
-    6,
-    7
-  );
-
+  Wire.begin(6, 7);
 
   // =========================
   // MPU6050
@@ -1823,31 +1214,17 @@ void setup() {
 
   mpu.initialize();
 
+  sensorDisponible = mpu.testConnection();
 
-  sensorDisponible =
-    mpu.testConnection();
+  if (!sensorDisponible) {
+    estadoSensor = 0;
 
-
-  if (
-    !sensorDisponible
-  ) {
-
-    estadoSensor =
-      0;
-
-    Serial.println(
-      "MPU6050 connection failed!"
-    );
+    Serial.println("MPU6050 connection failed!");
 
   } else {
+    estadoSensor = 1;
 
-    estadoSensor =
-      1;
-
-    Serial.println(
-      "MPU6050 connected."
-    );
-
+    Serial.println("MPU6050 connected.");
 
     // =========================
     // CALIBRACIÓN AUTOMÁTICA
@@ -1855,7 +1232,6 @@ void setup() {
 
     calibrarMPU6050();
   }
-
 
   // =========================
   // CREAR BLE MOUSE
@@ -1866,64 +1242,34 @@ void setup() {
   // para Flutter.
   //
 
-  bleMouse =
-    new HeadMoxBleMouse(
-
-    "HeadMouse Pro",
-
-    "ESP32",
-
-    porcentajeBateria
-  );
-
+  bleMouse = new HeadMoxBleMouse("HeadMouse Pro", "ESP32", porcentajeBateria);
 
   // =========================
   // INICIAR BLUETOOTH
   // =========================
 
-  bleMouse
-  ->begin();
+  bleMouse->begin();
 
+  bleMouse->setBatteryLevel((uint8_t)porcentajeBateria);
 
-  bleMouse
-  ->setBatteryLevel(
+  Serial.println("Buscá el dispositivo como: HeadMouse Pro");
 
-    (uint8_t)
-    porcentajeBateria
-  );
-
-
-  Serial.println(
-    "Buscá el dispositivo como: HeadMouse Pro"
-  );
+  Serial.print("PIN de emparejamiento: ");
+  Serial.println(PIN_EMPAREJAMIENTO);
 }
-
 
 // ======================================================
 // LOOP
 // ======================================================
 
 void loop() {
+  static bool conexionAnterior = false;
 
-  static bool conexionAnterior =
-    false;
+  static bool esperaConexion = false;
 
+  static unsigned long tiempoConexion = 0;
 
-  static bool esperaConexion =
-    false;
-
-
-  static unsigned long tiempoConexion =
-    0;
-
-
-  bool conectado =
-
-    bleMouse != nullptr &&
-
-    bleMouse
-    ->isConnected();
-
+  bool conectado = bleMouse != nullptr && bleMouse->isConnected();
 
   // ====================================================
   // NUEVA CONEXIÓN
@@ -1939,65 +1285,45 @@ void loop() {
   // comienza a funcionar el mouse.
   //
 
-  // Alguien se acaba de conectar a Firebase
+  // Alguien se acaba de conectar (PC o app)
   if (conectado && !conexionAnterior) {
-
     esperaConexion = true;
     tiempoConexion = millis();
-
   }
 
-  // Alguien se acaba de desconectar a Firebase
-  if (esperaConexion && millis() - tiempoConexion >= 1500 ) {
-
-    esperaConexion =
-      false;
+  // Pasó el tiempo de espera: el mouse ya puede funcionar
+  if (esperaConexion && millis() - tiempoConexion >= 1500) {
+    esperaConexion = false;
   }
-
 
   // ====================================================
   // DESCONEXIÓN
   // ====================================================
 
-  if (
+  if (!conectado && conexionAnterior) {
+    modoConfiguracion = false;
 
-    !conectado &&
-
-    conexionAnterior
-
-  ) {
-
-    modoConfiguracion =
-      false;
-
-
-    esperaConexion =
-      false;
-
+    esperaConexion = false;
 
     // Volver a anunciar
     // HeadMouse Pro
 
-    if (
-      pServer != nullptr
-    ) {
+    if (pServer != nullptr) {
+      delay(200);
 
-      delay(
-        200
-      );
+      pServer->startAdvertising();
 
-      pServer
-      ->startAdvertising();
-
-
-      Serial.println(
-        "BLE advertising reiniciado"
-      );
+      Serial.println("BLE advertising reiniciado");
     }
   }
 
-
   conexionAnterior = conectado;
+
+  // ====================================================
+  // LED 2: ESTADO DE CONEXIÓN
+  // ====================================================
+
+  actualizarLedConexion();
 
   // ====================================================
   // BATERÍA
@@ -2005,76 +1331,37 @@ void loop() {
 
   actualizarBateriaBLE();
 
-
   // ====================================================
   // CALIBRACIÓN MANUAL DESDE FLUTTER
   // ====================================================
 
-  if (
-    calibracionManualSolicitada
-  ) {
-
-    calibracionManualSolicitada =
-      false;
-
+  if (calibracionManualSolicitada) {
+    calibracionManualSolicitada = false;
 
     // Liberar todos los botones
 
-    bleMouse->release(
-      MOUSE_LEFT |
-      MOUSE_RIGHT |
-      MOUSE_BACK |
-      MOUSE_FORWARD
-    );
-
+    bleMouse->release(MOUSE_LEFT | MOUSE_RIGHT | MOUSE_BACK | MOUSE_FORWARD);
 
     calibrarMPU6050();
   }
-
 
   // ====================================================
   // 1. LEER SENSOR
   // ====================================================
 
-  if (
-
-    sensorDisponible &&
-
-    !calibrando
-
-  ) {
-
+  if (sensorDisponible && !calibrando) {
     int16_t az;
 
-
-    mpu.getAcceleration(
-
-      &ultimoAX,
-
-      &ultimoAY,
-
-      &az
-    );
-
+    mpu.getAcceleration(&ultimoAX, &ultimoAY, &az);
 
     // ==================================================
     // 2. APLICAR CALIBRACIÓN
     // ==================================================
 
-    ultimoAXCalibrado =
+    ultimoAXCalibrado = ultimoAX - centroAX;
 
-      ultimoAX -
-
-      centroAX;
-
-
-    ultimoAYCalibrado =
-
-      ultimoAY -
-
-      centroAY;
+    ultimoAYCalibrado = ultimoAY - centroAY;
   }
-
 
   // ====================================================
   // ENVIAR AX / AY A FLUTTER
@@ -2083,249 +1370,86 @@ void loop() {
   // 10 veces por segundo
   //
 
-  if (
-
-    conectado &&
-
-    millis() -
-    tiempoAnteriorSensorBLE >=
-    INTERVALO_SENSOR_BLE
-
-  ) {
-
-    tiempoAnteriorSensorBLE =
-      millis();
-
+  if (conectado && millis() - tiempoAnteriorSensorBLE >= INTERVALO_SENSOR_BLE) {
+    tiempoAnteriorSensorBLE = millis();
 
     actualizarBLESensorRaw();
 
-
     actualizarBLESensorCalibrado();
-
 
     actualizarBLEEstadoSensor();
   }
-
 
   // ====================================================
   // FUNCIONAMIENTO COMO MOUSE
   // ====================================================
 
-  if (
-
-    conectado &&
-
-    sensorDisponible &&
-
-    !calibrando &&
-
-    !modoConfiguracion &&
-
-    !esperaConexion
-
-  ) {
-
-
+  if (conectado && sensorDisponible && !calibrando && !modoConfiguracion &&
+      !esperaConexion) {
     // =========================
     // MAPEO A MOVIMIENTO
     // =========================
 
-    int moveX =
-      map(
+    int moveX = map(ultimoAXCalibrado, -17000, 17000, -VELOCIDAD_MAX, VELOCIDAD_MAX);
 
-        ultimoAXCalibrado,
+    int moveY = map(-ultimoAYCalibrado, -17000, 17000, -VELOCIDAD_MAX, VELOCIDAD_MAX);
 
-        -17000,
+    moveX = constrain(moveX, -VELOCIDAD_MAX, VELOCIDAD_MAX);
 
-        17000,
-
-        -VELOCIDAD_MAX,
-
-        VELOCIDAD_MAX
-      );
-
-
-    int moveY =
-      map(
-
-        -ultimoAYCalibrado,
-
-        -17000,
-
-        17000,
-
-        -VELOCIDAD_MAX,
-
-        VELOCIDAD_MAX
-      );
-
-
-    moveX =
-      constrain(
-
-        moveX,
-
-        -VELOCIDAD_MAX,
-
-        VELOCIDAD_MAX
-      );
-
-
-    moveY =
-      constrain(
-
-        moveY,
-
-        -VELOCIDAD_MAX,
-
-        VELOCIDAD_MAX
-      );
-
+    moveY = constrain(moveY, -VELOCIDAD_MAX, VELOCIDAD_MAX);
 
     // =========================
     // ELIMINAR TEMBLOR
     // =========================
 
-    if (
-
-      abs(
-        moveX
-      )
-
-      <
-
-      UMBRAL_MOVIMIENTO
-
-    ) {
-
-      moveX =
-        0;
+    if (abs(moveX) < UMBRAL_MOVIMIENTO) {
+      moveX = 0;
     }
 
-
-    if (
-
-      abs(
-        moveY
-      )
-
-      <
-
-      UMBRAL_MOVIMIENTO
-
-    ) {
-
-      moveY =
-        0;
+    if (abs(moveY) < UMBRAL_MOVIMIENTO) {
+      moveY = 0;
     }
-
 
     // =========================
     // MOVIMIENTO CURSOR
     // =========================
 
-    if (
-
-      moveX != 0 ||
-
-      moveY != 0
-
-    ) {
-
-      bleMouse
-      ->move(
-
-        moveX,
-
-        -moveY
-      );
+    if (moveX != 0 || moveY != 0) {
+      bleMouse->move(moveX, -moveY);
     }
-
 
     // =========================
     // CLIP 1
     // =========================
 
-    if (
-
-      digitalRead(
-        buttonPin
-      )
-
-      ==
-
-      LOW
-
-    ) {
-
-      bleMouse
-      ->press(
-        BOTON_1_ACCION
-      );
+    if (digitalRead(buttonPin) == LOW) {
+      bleMouse->press(BOTON_1_ACCION);
 
     } else {
-
-      bleMouse
-      ->release(
-        BOTON_1_ACCION
-      );
+      bleMouse->release(BOTON_1_ACCION);
     }
-
 
     // =========================
     // CLIP 2
     // =========================
 
-    if (
-
-      digitalRead(
-        buttonPin2
-      )
-
-      ==
-
-      LOW
-
-    ) {
-
-      bleMouse
-      ->press(
-        BOTON_2_ACCION
-      );
+    if (digitalRead(buttonPin2) == LOW) {
+      bleMouse->press(BOTON_2_ACCION);
 
     } else {
-
-      bleMouse
-      ->release(
-        BOTON_2_ACCION
-      );
+      bleMouse->release(BOTON_2_ACCION);
     }
 
-  } else if (
-    conectado
-  ) {
-
+  } else if (conectado) {
     // Mientras Flutter configura
     // no permitir clics HID
 
-    bleMouse->release(
-
-      MOUSE_LEFT |
-
-      MOUSE_RIGHT |
-
-      MOUSE_BACK |
-
-      MOUSE_FORWARD
-    );
+    bleMouse->release(MOUSE_LEFT | MOUSE_RIGHT | MOUSE_BACK | MOUSE_FORWARD);
   }
-
 
   // ====================================================
   // SUAVIZADO
   // ====================================================
 
-  delay(
-    DELAY_MOVIMIENTO
-  );
+  delay(DELAY_MOVIMIENTO);
 }
